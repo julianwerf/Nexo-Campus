@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --ion-font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+  --ion-background-color: #f8fafc;
+  --ion-text-color: #0f172a;
+  --ion-color-primary: #075985;
+  --ion-color-primary-rgb: 7, 89, 133;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #0c4a6e;
+  --ion-color-primary-tint: #0369a1;
+  --ion-toolbar-background: #ffffff;
+  --ion-toolbar-border-color: #e2e8f0;
+  --ion-tab-bar-background: #ffffff;
+  --ion-tab-bar-border-color: #e2e8f0;
+  --ion-tab-bar-color: #64748b;
+  --ion-tab-bar-color-selected: #075985;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+ion-split-pane {
+  --side-width: 260px;
+  --side-max-width: 260px;
+  --border: 1px solid #e2e8f0;
+}
+
+ion-menu {
+  --background: #ffffff;
+}
+
+ion-content {
+  --background: #f8fafc;
+}
+
+ion-searchbar.nexo-searchbar {
+  --background: #ffffff;
+  --border-radius: 8px;
+  --box-shadow: none;
+  padding: 0;
+}
+
+@media print {
+  .no-print,
+  ion-menu,
+  ion-header,
+  ion-footer,
+  ion-tab-bar {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

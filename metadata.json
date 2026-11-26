@@ -1,0 +1,6 @@
+{
+  "name": "SIU Guaraní · Gestión Académica",
+  "description": "Sistema integral de gestión académica universitaria estilo SIU Guaraní: autogestión estudiantil, inscripción a cursadas y finales, historia académica, plan de correlatividades, constancias y actas docentes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
