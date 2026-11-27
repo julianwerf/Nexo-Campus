@@ -4,7 +4,11 @@ import {
   IonSelect,
   IonSelectOption,
 } from '@ionic/react';
-import { checkmarkCircleOutline, lockClosedOutline } from 'ionicons/icons';
+import {
+  checkmarkCircleOutline,
+  lockClosedOutline,
+  lockOpenOutline,
+} from 'ionicons/icons';
 import { useEffect, useState } from 'react';
 import {
   AcademicActa,
@@ -16,12 +20,14 @@ import { StatusText } from './StatusText';
 
 interface ManagementActaViewProps {
   actas: AcademicActa[];
+  isAdmin?: boolean;
   onUpdateRow: (
     actaId: string,
     row: ActaRosterRow,
     patch: Partial<ActaRosterRow>,
   ) => Promise<void>;
   onCloseActa: (acta: AcademicActa) => Promise<void>;
+  onReopenActa?: (acta: AcademicActa) => Promise<void>;
 }
 
 const CURSADA_STATES: InscripcionGradingState[] = [
@@ -43,8 +49,10 @@ const EXAM_STATES: InscripcionGradingState[] = [
 
 export function ManagementActaView({
   actas,
+  isAdmin = false,
   onUpdateRow,
   onCloseActa,
+  onReopenActa,
 }: ManagementActaViewProps) {
   const [selectedActaId, setSelectedActaId] = useState<string>(
     actas[0]?.id ?? '',
@@ -71,7 +79,22 @@ export function ManagementActaView({
     try {
       await onCloseActa(selectedActa);
       setConfirmationMessage(
-        `El acta ${selectedActa.codigoActa} (${selectedActa.subjectCode} · ${selectedActa.subjectName}) fue cerrada en Supabase y vinculada a las inscripciones.`,
+        `El acta ${selectedActa.codigoActa} (${selectedActa.subjectCode} · ${selectedActa.subjectName}) fue cerrada y volcada a Historia Académica.`,
+      );
+    } finally {
+      setClosing(false);
+    }
+  };
+
+  const handleReopenActa = async () => {
+    if (!selectedActa || !onReopenActa || selectedActa.status !== 'Cerrada') {
+      return;
+    }
+    setClosing(true);
+    try {
+      await onReopenActa(selectedActa);
+      setConfirmationMessage(
+        `El acta ${selectedActa.codigoActa} fue reabierta con permisos de Administrador.`,
       );
     } finally {
       setClosing(false);
@@ -166,24 +189,45 @@ export function ManagementActaView({
               </p>
             </div>
 
-            <IonButton
-              type="button"
-              size="small"
-              disabled={selectedActa.status === 'Cerrada' || closing}
-              onClick={handleCloseActa}
-              className="normal-case text-xs font-semibold"
-            >
-              <IonIcon
-                slot="start"
-                icon={lockClosedOutline}
-                aria-hidden="true"
-              />
-              {closing
-                ? 'Cerrando...'
-                : selectedActa.status === 'Abierta'
-                ? 'Cerrar Acta'
-                : 'Acta Cerrada'}
-            </IonButton>
+            <div className="flex items-center gap-2 shrink-0">
+              {selectedActa.status === 'Cerrada' && isAdmin && onReopenActa && (
+                <IonButton
+                  type="button"
+                  size="small"
+                  fill="outline"
+                  color="warning"
+                  disabled={closing}
+                  onClick={handleReopenActa}
+                  className="normal-case text-xs font-semibold"
+                >
+                  <IonIcon
+                    slot="start"
+                    icon={lockOpenOutline}
+                    aria-hidden="true"
+                  />
+                  Reabrir Acta
+                </IonButton>
+              )}
+
+              <IonButton
+                type="button"
+                size="small"
+                disabled={selectedActa.status === 'Cerrada' || closing}
+                onClick={handleCloseActa}
+                className="normal-case text-xs font-semibold"
+              >
+                <IonIcon
+                  slot="start"
+                  icon={lockClosedOutline}
+                  aria-hidden="true"
+                />
+                {closing
+                  ? 'Procesando...'
+                  : selectedActa.status === 'Abierta'
+                  ? 'Cerrar Acta'
+                  : 'Acta Cerrada'}
+              </IonButton>
+            </div>
           </div>
 
           {selectedActa.roster.length === 0 ? (

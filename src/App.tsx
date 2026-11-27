@@ -27,6 +27,7 @@ import { DashboardHome } from './components/DashboardHome';
 import { FinalExamsView } from './components/FinalExamsView';
 import { LoginView } from './components/LoginView';
 import { ManagementActaView } from './components/ManagementActaView';
+import { ManagementCareersView } from './components/ManagementCareersView';
 import {
   ManagementOfferView,
   ManagementStudentsView,
@@ -40,26 +41,45 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  adminCreateUserInDb,
+  adminDeleteUserInDb,
+  adminUpdateUserInDb,
+  checkSupabaseAdminSetupError,
   closeActaInDb,
+  createCareerInDb,
   createCommissionInDb,
   createExamTableInDb,
+  createSubjectInDb,
   createUserCertificate,
+  deleteCareerInDb,
+  deleteCommissionInDb,
+  deleteExamTableInDb,
+  deleteSubjectInDb,
   dropInscripcion,
   enrollInOferta,
   fetchAcademicOffer,
+  fetchAllCampusUsers,
+  fetchCareers,
   fetchManagementActas,
   fetchStudentInscripcionesAndHistory,
-  fetchStudentsDirectory,
   fetchSubjectsWithCorrelatives,
   fetchUserCertificates,
   fetchUsuarioById,
+  importOfficialCgePlansInDb,
+  reopenActaInDb,
+  updateCareerInDb,
   updateInscripcionGradeAndState,
+  updateSubjectInDb,
+  updateUserApprovalStatusInDb,
 } from './services/academicService';
 import {
   AcademicActa,
   AcademicRecordEntry,
+  AccountApprovalStatus,
   ActaRosterRow,
+  AdminCreateUserPayload,
   CampusStudentSummary,
+  Career,
   CertificateRequest,
   CertificateType,
   Commission,
@@ -107,9 +127,7 @@ function PageShell({
           {dataLoading ? (
             <div className="bg-white border border-slate-200 rounded-xl p-12 flex flex-col items-center justify-center gap-3 text-slate-600">
               <IonSpinner name="crescent" color="primary" />
-              <p className="text-sm">
-                Sincronizando información académica desde Supabase...
-              </p>
+              <p className="text-sm">Sincronizando información académica...</p>
             </div>
           ) : (
             children
@@ -167,6 +185,7 @@ export default function App() {
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  const [careers, setCareers] = useState<Career[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [examTables, setExamTables] = useState<ExamTable[]>([]);
@@ -177,20 +196,39 @@ export default function App() {
   const [examEnrollments, setExamEnrollments] = useState<ExamEnrollment[]>([]);
   const [certificates, setCertificates] = useState<CertificateRequest[]>([]);
   const [actas, setActas] = useState<AcademicActa[]>([]);
-  const [campusStudents, setCampusStudents] = useState<CampusStudentSummary[]>(
-    [],
-  );
+  const [campusUsers, setCampusUsers] = useState<CampusStudentSummary[]>([]);
+  const [usersAdminError, setUsersAdminError] = useState<string | null>(null);
 
   const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
   const [credentialOpen, setCredentialOpen] = useState(false);
 
+  const refreshCampusUsers = useCallback(async () => {
+    try {
+      const [allUsers, setupError] = await Promise.all([
+        fetchAllCampusUsers(),
+        checkSupabaseAdminSetupError(),
+      ]);
+      setCampusUsers(allUsers);
+      setUsersAdminError(setupError);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar el padrón de usuarios.';
+      setUsersAdminError(msg);
+      setToastMsg(msg);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async (userProfile: StudentProfile) => {
     setDataLoading(true);
     try {
-      const [loadedSubjects, offer] = await Promise.all([
+      const [loadedCareers, loadedSubjects, offer] = await Promise.all([
+        fetchCareers(),
         fetchSubjectsWithCorrelatives(),
         fetchAcademicOffer(),
       ]);
+      setCareers(loadedCareers);
       setSubjects(loadedSubjects);
       setCommissions(offer.commissions);
       setExamTables(offer.examTables);
@@ -208,29 +246,28 @@ export default function App() {
         const loadedActas = await fetchManagementActas(userProfile);
         setActas(loadedActas);
       } else {
-        const [studentData, certs, loadedActas, students] = await Promise.all([
+        const [studentData, certs, loadedActas] = await Promise.all([
           fetchStudentInscripcionesAndHistory(userProfile.id),
           fetchUserCertificates(userProfile.id),
           fetchManagementActas(userProfile),
-          fetchStudentsDirectory(),
         ]);
         setCourseEnrollments(studentData.courseEnrollments);
         setExamEnrollments(studentData.examEnrollments);
         setRecords(studentData.records);
         setCertificates(certs);
         setActas(loadedActas);
-        setCampusStudents(students);
+        await refreshCampusUsers();
       }
     } catch (err) {
       const message =
         err instanceof Error
           ? err.message
-          : 'Error al sincronizar datos académicos desde Supabase.';
+          : 'Error al sincronizar datos académicos.';
       setToastMsg(message);
     } finally {
       setDataLoading(false);
     }
-  }, []);
+  }, [refreshCampusUsers]);
 
   const applyAuthenticatedProfile = useCallback(
     (userProfile: StudentProfile) => {
@@ -243,7 +280,22 @@ export default function App() {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
-      setAuthChecking(false);
+      const demoUserId = sessionStorage.getItem('nexo_demo_user_id');
+      if (demoUserId) {
+        void fetchUsuarioById(demoUserId)
+          .then((userProfile) => {
+            if (userProfile.approvalStatus === 'aprobado') {
+              applyAuthenticatedProfile(userProfile);
+            } else {
+              sessionStorage.removeItem('nexo_demo_user_id');
+            }
+          })
+          .finally(() => {
+            setAuthChecking(false);
+          });
+      } else {
+        setAuthChecking(false);
+      }
       return;
     }
 
@@ -260,6 +312,15 @@ export default function App() {
             session.user.id,
             session.user.email ?? undefined,
           );
+          if (userProfile.approvalStatus !== 'aprobado') {
+            await client.auth.signOut();
+            if (active) {
+              setToastMsg(
+                'Tu cuenta está pendiente de aprobación por el administrador.',
+              );
+            }
+            return;
+          }
           if (active) {
             applyAuthenticatedProfile(userProfile);
           }
@@ -292,6 +353,7 @@ export default function App() {
   }, [applyAuthenticatedProfile]);
 
   const handleLogout = async () => {
+    sessionStorage.removeItem('nexo_demo_user_id');
     if (supabase) {
       await supabase.auth.signOut();
     }
@@ -555,14 +617,32 @@ export default function App() {
         ),
       );
       if (profile.rol === 'admin') {
-        const refreshed = await fetchStudentInscripcionesAndHistory(profile.id);
+        const [refreshed, allUsers] = await Promise.all([
+          fetchStudentInscripcionesAndHistory(profile.id),
+          fetchAllCampusUsers(),
+        ]);
         setRecords(refreshed.records);
         setCourseEnrollments(refreshed.courseEnrollments);
         setExamEnrollments(refreshed.examEnrollments);
+        setCampusUsers(allUsers);
       }
     } catch (err) {
       setToastMsg(
         err instanceof Error ? err.message : 'Error al cerrar el acta.',
+      );
+    }
+  };
+
+  const handleReopenActa = async (acta: AcademicActa) => {
+    try {
+      await reopenActaInDb(acta);
+      setActas((prev) =>
+        prev.map((a) => (a.id === acta.id ? { ...a, status: 'Abierta' } : a)),
+      );
+      setToastMsg(`Acta ${acta.codigoActa} reabierta correctamente.`);
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al reabrir el acta.',
       );
     }
   };
@@ -573,13 +653,32 @@ export default function App() {
     try {
       const created = await createCommissionInDb({
         ...comData,
-        professorId: profile?.rol === 'docente' ? profile.id : null,
+        professorId:
+          comData.professorId ??
+          (profile?.rol === 'docente' ? profile.id : null),
       });
       setCommissions((prev) => [created, ...prev]);
+      if (profile) {
+        const refreshedActas = await fetchManagementActas(profile);
+        setActas(refreshedActas);
+      }
       setToastMsg(`Comisión ${created.code} publicada correctamente.`);
     } catch (err) {
       setToastMsg(
         err instanceof Error ? err.message : 'Error al crear comisión.',
+      );
+    }
+  };
+
+  const handleDeleteCommission = async (commissionId: string) => {
+    try {
+      await deleteCommissionInDb(commissionId);
+      setCommissions((prev) => prev.filter((c) => c.id !== commissionId));
+      setActas((prev) => prev.filter((a) => a.ofertaId !== commissionId));
+      setToastMsg('Comisión eliminada.');
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al eliminar comisión.',
       );
     }
   };
@@ -590,13 +689,241 @@ export default function App() {
     try {
       const created = await createExamTableInDb({
         ...tableData,
-        professorId: profile?.rol === 'docente' ? profile.id : null,
+        professorId:
+          tableData.professorId ??
+          (profile?.rol === 'docente' ? profile.id : null),
       });
       setExamTables((prev) => [created, ...prev]);
+      if (profile) {
+        const refreshedActas = await fetchManagementActas(profile);
+        setActas(refreshedActas);
+      }
       setToastMsg('Mesa de examen publicada correctamente.');
     } catch (err) {
       setToastMsg(
         err instanceof Error ? err.message : 'Error al abrir mesa de examen.',
+      );
+    }
+  };
+
+  const handleDeleteExamTable = async (examTableId: string) => {
+    try {
+      await deleteExamTableInDb(examTableId);
+      setExamTables((prev) => prev.filter((t) => t.id !== examTableId));
+      setActas((prev) => prev.filter((a) => a.ofertaId !== examTableId));
+      setToastMsg('Mesa de examen eliminada.');
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al eliminar mesa.',
+      );
+    }
+  };
+
+  // Admin: Careers & Subjects handlers
+  const handleCreateCareer = async (data: Omit<Career, 'id'>) => {
+    try {
+      const created = await createCareerInDb(data);
+      setCareers((prev) => [...prev, created]);
+      setToastMsg(`Carrera "${created.name}" agregada.`);
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al crear carrera.',
+      );
+    }
+  };
+
+  const handleUpdateCareer = async (career: Career) => {
+    try {
+      const updated = await updateCareerInDb(career);
+      setCareers((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c)),
+      );
+      setToastMsg(`Carrera "${updated.name}" actualizada.`);
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al actualizar carrera.',
+      );
+    }
+  };
+
+  const handleDeleteCareer = async (careerId: string) => {
+    try {
+      await deleteCareerInDb(careerId);
+      setCareers((prev) => prev.filter((c) => c.id !== careerId));
+      setToastMsg('Carrera eliminada.');
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al eliminar carrera.',
+      );
+    }
+  };
+
+  const handleCreateSubject = async (subject: Subject) => {
+    try {
+      const created = await createSubjectInDb(subject);
+      setSubjects((prev) => [...prev, created]);
+      setToastMsg(`Asignatura ${created.code} · ${created.name} creada.`);
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al crear asignatura.',
+      );
+    }
+  };
+
+  const handleUpdateSubject = async (subject: Subject) => {
+    try {
+      const updated = await updateSubjectInDb(subject);
+      setSubjects((prev) =>
+        prev.map((s) => (s.code === updated.code ? updated : s)),
+      );
+      setToastMsg(`Asignatura ${updated.code} actualizada.`);
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al actualizar asignatura.',
+      );
+    }
+  };
+
+  const handleDeleteSubject = async (code: string) => {
+    try {
+      await deleteSubjectInDb(code);
+      setSubjects((prev) => prev.filter((s) => s.code !== code));
+      setToastMsg(`Asignatura ${code} eliminada.`);
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al eliminar asignatura.',
+      );
+    }
+  };
+
+  const handleImportCgePlans = async () => {
+    try {
+      const summary = await importOfficialCgePlansInDb();
+      const [loadedCareers, loadedSubjects] = await Promise.all([
+        fetchCareers(),
+        fetchSubjectsWithCorrelatives(),
+      ]);
+      setCareers(loadedCareers);
+      setSubjects(loadedSubjects);
+      setToastMsg(
+        `Planes CGE sincronizados: ${summary.careersCount} carreras, ${summary.subjectsCount} materias y ${summary.correlativesCount} correlatividades.`,
+      );
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error
+          ? err.message
+          : 'Error al cargar los planes oficiales CGE.',
+      );
+    }
+  };
+
+  // Admin: Users & Approvals handlers
+  const handleUpdateApprovalStatus = async (
+    user: CampusStudentSummary,
+    status: AccountApprovalStatus,
+  ) => {
+    try {
+      await updateUserApprovalStatusInDb(
+        user.id,
+        status,
+        user.rol,
+        user.legajo,
+      );
+      setUsersAdminError(null);
+      const refreshed = await fetchAllCampusUsers();
+      setCampusUsers(refreshed);
+      setToastMsg(
+        status === 'aprobado'
+          ? `Acceso aprobado para ${user.fullName}.`
+          : `Acceso marcado como rechazado/suspendido para ${user.fullName}.`,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Error al actualizar estado de usuario.';
+      setUsersAdminError(msg);
+      setToastMsg(msg);
+    }
+  };
+
+  const handleAdminCreateUser = async (payload: AdminCreateUserPayload) => {
+    try {
+      const created = await adminCreateUserInDb(payload);
+      setUsersAdminError(null);
+      setCampusUsers((prev) => [created, ...prev]);
+      setToastMsg(
+        `Usuario ${created.fullName} (${created.rol}) creado y aprobado.`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al crear usuario.';
+      setUsersAdminError(msg);
+      setToastMsg(msg);
+    }
+  };
+
+  const handleAdminUpdateUser = async (
+    userId: string,
+    patch: Partial<CampusStudentSummary>,
+  ) => {
+    try {
+      await adminUpdateUserInDb(userId, patch);
+      setUsersAdminError(null);
+      const refreshed = await fetchAllCampusUsers();
+      setCampusUsers(refreshed);
+      setToastMsg('Datos de usuario actualizados.');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Error al actualizar usuario.';
+      setUsersAdminError(msg);
+      setToastMsg(msg);
+    }
+  };
+
+  const handleAdminDeleteUser = async (userId: string) => {
+    try {
+      await adminDeleteUserInDb(userId);
+      setUsersAdminError(null);
+      setCampusUsers((prev) => prev.filter((u) => u.id !== userId));
+      setToastMsg('Usuario eliminado del padrón.');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Error al eliminar usuario.';
+      setUsersAdminError(msg);
+      setToastMsg(msg);
+    }
+  };
+
+  const handleAdminEnrollStudent = async (params: {
+    student: CampusStudentSummary;
+    ofertaId: string;
+    subjectCode: string;
+    tipo: 'cursada' | 'examen_final';
+  }) => {
+    try {
+      await enrollInOferta({
+        usuarioId: params.student.id,
+        ofertaId: params.ofertaId,
+        subjectCode: params.subjectCode,
+        tipo: params.tipo,
+        condicion: params.tipo === 'cursada' ? 'Cursando' : 'Regular',
+        currentEnrolledCount: 0,
+      });
+      if (profile) {
+        const [offer, refreshedActas] = await Promise.all([
+          fetchAcademicOffer(),
+          fetchManagementActas(profile),
+        ]);
+        setCommissions(offer.commissions);
+        setExamTables(offer.examTables);
+        setActas(refreshedActas);
+      }
+      setToastMsg(
+        `${params.student.fullName} inscripto en ${params.subjectCode}.`,
+      );
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error ? err.message : 'Error al inscribir alumno.',
       );
     }
   };
@@ -636,10 +963,24 @@ export default function App() {
     );
   }
 
+  const matchedCareerSubjects = subjects.filter(
+    (s) => s.career === profile.career,
+  );
+  const careerScopedSubjects =
+    matchedCareerSubjects.length > 0 ? matchedCareerSubjects : subjects;
+  const studentOfferSubjects =
+    profile.rol === 'alumno' ? careerScopedSubjects : subjects;
+
   const studentStats = computeAcademicStats(
-    subjects,
+    careerScopedSubjects,
     records,
     courseEnrollments,
+  );
+  const pendingApprovalsCount = campusUsers.filter(
+    (u) => u.approvalStatus === 'pendiente',
+  ).length;
+  const approvedTeachers = campusUsers.filter(
+    (u) => u.rol === 'docente' && u.approvalStatus === 'aprobado',
   );
   const defaultRoute =
     profile.rol === 'alumno' ? '/inicio' : '/gestion/actas';
@@ -663,6 +1004,7 @@ export default function App() {
               if (profile.rol === 'admin') setViewMode(mode);
             }}
             profile={profile}
+            pendingApprovalsCount={pendingApprovalsCount}
             onLogout={handleLogout}
           />
 
@@ -677,7 +1019,7 @@ export default function App() {
                   <PageShell {...shellProps}>
                     <DashboardHomeRoute
                       student={profile}
-                      subjects={subjects}
+                      subjects={careerScopedSubjects}
                       records={records}
                       commissions={commissions}
                       examTables={examTables}
@@ -692,7 +1034,7 @@ export default function App() {
                 element={
                   <PageShell {...shellProps}>
                     <CursadaEnrollmentView
-                      subjects={subjects}
+                      subjects={studentOfferSubjects}
                       commissions={commissions}
                       records={records}
                       courseEnrollments={courseEnrollments}
@@ -708,7 +1050,7 @@ export default function App() {
                 element={
                   <PageShell {...shellProps}>
                     <FinalExamsView
-                      subjects={subjects}
+                      subjects={studentOfferSubjects}
                       examTables={examTables}
                       records={records}
                       courseEnrollments={courseEnrollments}
@@ -726,7 +1068,7 @@ export default function App() {
                   <PageShell {...shellProps}>
                     <AcademicHistoryView
                       student={profile}
-                      subjects={subjects}
+                      subjects={careerScopedSubjects}
                       records={records}
                       courseEnrollments={courseEnrollments}
                     />
@@ -738,6 +1080,8 @@ export default function App() {
                 element={
                   <PageShell {...shellProps}>
                     <CurriculumPlanView
+                      careers={careers}
+                      defaultCareer={profile.career}
                       subjects={subjects}
                       records={records}
                       courseEnrollments={courseEnrollments}
@@ -751,7 +1095,7 @@ export default function App() {
                   <PageShell {...shellProps}>
                     <CertificatesView
                       student={profile}
-                      subjects={subjects}
+                      subjects={careerScopedSubjects}
                       records={records}
                       courseEnrollments={courseEnrollments}
                       certificates={certificates}
@@ -769,8 +1113,10 @@ export default function App() {
                       <PageShell {...shellProps}>
                         <ManagementActaView
                           actas={actas}
+                          isAdmin={profile.rol === 'admin'}
                           onUpdateRow={handleUpdateActaRow}
                           onCloseActa={handleCloseActa}
+                          onReopenActa={handleReopenActa}
                         />
                       </PageShell>
                     }
@@ -783,8 +1129,12 @@ export default function App() {
                           subjects={subjects}
                           commissions={commissions}
                           examTables={examTables}
+                          teachers={approvedTeachers}
+                          isAdmin={profile.rol === 'admin'}
                           onCreateCommission={handleCreateCommission}
                           onCreateExamTable={handleCreateExamTable}
+                          onDeleteCommission={handleDeleteCommission}
+                          onDeleteExamTable={handleDeleteExamTable}
                         />
                       </PageShell>
                     }
@@ -793,14 +1143,48 @@ export default function App() {
               )}
 
               {profile.rol === 'admin' && (
-                <Route
-                  path="/gestion/padron"
-                  element={
-                    <PageShell {...shellProps}>
-                      <ManagementStudentsView students={campusStudents} />
-                    </PageShell>
-                  }
-                />
+                <>
+                  <Route
+                    path="/gestion/carreras"
+                    element={
+                      <PageShell {...shellProps}>
+                        <ManagementCareersView
+                          careers={careers}
+                          subjects={subjects}
+                          onCreateCareer={handleCreateCareer}
+                          onUpdateCareer={handleUpdateCareer}
+                          onDeleteCareer={handleDeleteCareer}
+                          onCreateSubject={handleCreateSubject}
+                          onUpdateSubject={handleUpdateSubject}
+                          onDeleteSubject={handleDeleteSubject}
+                          onImportCgePlans={handleImportCgePlans}
+                        />
+                      </PageShell>
+                    }
+                  />
+                  <Route
+                    path="/gestion/padron"
+                    element={
+                      <PageShell {...shellProps}>
+                        <ManagementStudentsView
+                          users={campusUsers}
+                          currentUserId={profile.id}
+                          usersError={usersAdminError}
+                          careers={careers}
+                          commissions={commissions}
+                          examTables={examTables}
+                          subjects={subjects}
+                          onRefreshUsers={refreshCampusUsers}
+                          onUpdateApprovalStatus={handleUpdateApprovalStatus}
+                          onCreateUser={handleAdminCreateUser}
+                          onUpdateUser={handleAdminUpdateUser}
+                          onDeleteUser={handleAdminDeleteUser}
+                          onAdminEnrollStudent={handleAdminEnrollStudent}
+                        />
+                      </PageShell>
+                    }
+                  />
+                </>
               )}
 
               <Route path="*" element={<Navigate to={defaultRoute} replace />} />

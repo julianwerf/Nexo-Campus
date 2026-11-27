@@ -1,5 +1,7 @@
 export type UserRole = 'alumno' | 'docente' | 'admin';
 
+export type AccountApprovalStatus = 'pendiente' | 'aprobado' | 'rechazado';
+
 export type WorkspaceViewMode = 'alumno' | 'gestion';
 
 export type StudentSection =
@@ -10,7 +12,7 @@ export type StudentSection =
   | 'plan'
   | 'tramites';
 
-export type GestionSection = 'actas' | 'oferta' | 'padron';
+export type GestionSection = 'actas' | 'oferta' | 'padron' | 'carreras';
 
 export type SubjectState =
   | 'aprobada'
@@ -19,6 +21,16 @@ export type SubjectState =
   | 'pendiente';
 
 export type TermType = '1° Cuatrimestre' | '2° Cuatrimestre' | 'Anual';
+
+export interface Career {
+  id: string;
+  code: string;
+  name: string;
+  faculty: string;
+  planCode: string;
+  durationYears: number;
+  campus: string;
+}
 
 export interface Subject {
   code: string;
@@ -122,6 +134,7 @@ export interface CertificateRequest {
 export interface StudentProfile {
   id: string;
   rol: UserRole;
+  approvalStatus: AccountApprovalStatus;
   legajo: string;
   fullName: string;
   dni: string;
@@ -134,6 +147,35 @@ export interface StudentProfile {
   campus: string;
   regularityStatus: string;
   avatarUrl: string;
+  createdAt?: string;
+}
+
+export interface RegistrationPayload {
+  email: string;
+  password: string;
+  fullName: string;
+  dni: string;
+  phone?: string;
+  rol: 'alumno' | 'docente';
+  career: string;
+  campus?: string;
+}
+
+export interface AdminCreateUserPayload {
+  email: string;
+  password?: string;
+  fullName: string;
+  dni: string;
+  phone?: string;
+  legajo?: string;
+  rol: UserRole;
+  career: string;
+  faculty?: string;
+  planCode?: string;
+  cohort?: number;
+  campus?: string;
+  regularityStatus?: string;
+  approvalStatus?: AccountApprovalStatus;
 }
 
 export type InscripcionGradingState =
@@ -192,9 +234,15 @@ export interface CampusStudentSummary {
   legajo: string;
   fullName: string;
   dni: string;
+  email: string;
+  phone: string;
+  rol: UserRole;
+  approvalStatus: AccountApprovalStatus;
   career: string;
   cohort: number;
+  campus: string;
   regularity: string;
   approvedCount: number;
   average: number;
+  createdAt?: string;
 }

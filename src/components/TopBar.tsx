@@ -26,7 +26,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/tramites': 'Trámites y Certificados',
   '/gestion/actas': 'Actas y Calificaciones',
   '/gestion/oferta': 'Comisiones y Mesas',
-  '/gestion/padron': 'Padrón de Alumnos',
+  '/gestion/carreras': 'Carreras y Planes',
+  '/gestion/padron': 'Usuarios y Aprobaciones',
 };
 
 export function TopBar({
@@ -141,17 +142,30 @@ export function TopBar({
                   Comisiones
                 </button>
                 {profile.rol === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/gestion/padron')}
-                    className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      location.pathname === '/gestion/padron'
-                        ? 'text-sky-800 font-semibold'
-                        : ''
-                    }`}
-                  >
-                    Padrón
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/gestion/carreras')}
+                      className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        location.pathname === '/gestion/carreras'
+                          ? 'text-sky-800 font-semibold'
+                          : ''
+                      }`}
+                    >
+                      Carreras
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/gestion/padron')}
+                      className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        location.pathname === '/gestion/padron'
+                          ? 'text-sky-800 font-semibold'
+                          : ''
+                      }`}
+                    >
+                      Usuarios
+                    </button>
+                  </>
                 )}
               </>
             )}

@@ -30,3 +30,18 @@ export function getSupabaseClient(): SupabaseClient {
   }
   return supabase;
 }
+
+export function createEphemeralSupabaseClient(): SupabaseClient {
+  if (!isSupabaseConfigured) {
+    throw new Error(
+      'Faltan las variables de entorno VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para conectar con Supabase.',
+    );
+  }
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}

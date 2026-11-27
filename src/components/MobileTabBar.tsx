@@ -7,6 +7,7 @@ import {
   homeOutline,
   layersOutline,
   peopleOutline,
+  schoolOutline,
 } from 'ionicons/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { StudentProfile, WorkspaceViewMode } from '../types/academic';
@@ -83,15 +84,26 @@ export function MobileTabBar({ viewMode, profile }: MobileTabBarProps) {
               <IonLabel className="text-[10px]">Oferta</IonLabel>
             </IonTabButton>
             {profile.rol === 'admin' && (
-              <IonTabButton
-                tab="padron"
-                selected={location.pathname === '/gestion/padron'}
-                onClick={() => navigate('/gestion/padron')}
-                className="min-h-[44px]"
-              >
-                <IonIcon icon={peopleOutline} />
-                <IonLabel className="text-[10px]">Padrón</IonLabel>
-              </IonTabButton>
+              <>
+                <IonTabButton
+                  tab="carreras"
+                  selected={location.pathname === '/gestion/carreras'}
+                  onClick={() => navigate('/gestion/carreras')}
+                  className="min-h-[44px]"
+                >
+                  <IonIcon icon={schoolOutline} />
+                  <IonLabel className="text-[10px]">Carreras</IonLabel>
+                </IonTabButton>
+                <IonTabButton
+                  tab="padron"
+                  selected={location.pathname === '/gestion/padron'}
+                  onClick={() => navigate('/gestion/padron')}
+                  className="min-h-[44px]"
+                >
+                  <IonIcon icon={peopleOutline} />
+                  <IonLabel className="text-[10px]">Usuarios</IonLabel>
+                </IonTabButton>
+              </>
             )}
           </>
         )}

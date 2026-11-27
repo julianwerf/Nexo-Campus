@@ -1,9 +1,16 @@
-import { getSupabaseClient } from '../lib/supabase';
+import {
+  createEphemeralSupabaseClient,
+  getSupabaseClient,
+  isSupabaseConfigured,
+} from '../lib/supabase';
 import {
   AcademicActa,
   AcademicRecordEntry,
+  AccountApprovalStatus,
   ActaRosterRow,
+  AdminCreateUserPayload,
   CampusStudentSummary,
+  Career,
   CertificateRequest,
   CertificateType,
   Commission,
@@ -12,23 +19,73 @@ import {
   ExamTable,
   InscripcionGradingState,
   RecordResultType,
+  RegistrationPayload,
   StudentProfile,
   Subject,
   TermType,
   UserRole,
 } from '../types/academic';
 import { generateVerificationCode, isApprovedResult } from '../utils/correlatives';
+import {
+  CGE_CAREER_SPECS,
+  CGE_SUBJECTS,
+  buildCgePlansMigrationSql,
+} from './cgePlansData';
+import {
+  DEMO_FACULTY_AVATAR_SVG,
+  DEMO_SEAL_SVG,
+  DEMO_STUDENT_AVATAR_SVG,
+  mockAdminCreateUser,
+  mockAdminDeleteUser,
+  mockAdminUpdateUser,
+  mockCloseActa,
+  mockCreateCareer,
+  mockCreateCertificate,
+  mockCreateCommission,
+  mockCreateExamTable,
+  mockCreateSubject,
+  mockDeleteCareer,
+  mockDeleteCommission,
+  mockDeleteExamTable,
+  mockDeleteSubject,
+  mockDropInscripcion,
+  mockEnrollInOferta,
+  mockFetchActas,
+  mockFetchAllUsers,
+  mockFetchCareers,
+  mockFetchCertificates,
+  mockFetchOffer,
+  mockFetchStudentData,
+  mockFetchSubjects,
+  mockFetchUsuario,
+  mockImportOfficialCgePlans,
+  mockRegisterUser,
+  mockReopenActa,
+  mockUpdateActaRow,
+  mockUpdateCareer,
+  mockUpdateSubject,
+  mockUpdateUserApprovalStatus,
+} from './mockAcademicData';
+
+export const CGE_PLANS_SQL = buildCgePlansMigrationSql();
 
 export const INSTITUTION_NAME = 'Nexo Campus · Universidad Nacional';
 export const FACULTY_NAME = 'Facultad de Ingeniería y Ciencias Exactas';
-export const UNIVERSITY_SEAL_URL =
-  '/src/assets/images/university_institutional_seal_1795700120723.jpg';
-export const DEFAULT_STUDENT_AVATAR_URL =
-  '/src/assets/images/avatar_student_profile_1795700121120.jpg';
-export const DEFAULT_FACULTY_AVATAR_URL =
-  '/src/assets/images/avatar_faculty_director_1795700121532.jpg';
+export const UNIVERSITY_SEAL_URL = DEMO_SEAL_SVG;
+export const DEFAULT_STUDENT_AVATAR_URL = DEMO_STUDENT_AVATAR_SVG;
+export const DEFAULT_FACULTY_AVATAR_URL = DEMO_FACULTY_AVATAR_SVG;
 
-const DEFAULT_CAREER = 'Tecnicatura Superior en Mantenimiento Industrial';
+const DEFAULT_CAREER = 'Ingeniería en Sistemas de Información';
+
+interface CarreraRow {
+  id: string;
+  codigo: string;
+  nombre: string;
+  facultad: string;
+  plan_codigo: string;
+  duracion_anios: number;
+  sede: string;
+}
 
 interface UsuarioRow {
   id: string;
@@ -37,6 +94,7 @@ interface UsuarioRow {
   dni: string | null;
   legajo: string | null;
   rol: UserRole;
+  estado_aprobacion?: AccountApprovalStatus | null;
   carrera: string | null;
   facultad: string | null;
   plan_codigo: string | null;
@@ -45,6 +103,7 @@ interface UsuarioRow {
   telefono: string | null;
   regularidad: string | null;
   avatar_url: string | null;
+  created_at?: string | null;
 }
 
 interface MateriaRow {
@@ -145,19 +204,6 @@ interface ActaTableRow {
   fecha: string;
   libro_folio: string | null;
   estado: 'Abierta' | 'Cerrada';
-  materias?: { nombre: string } | { nombre: string }[] | null;
-  oferta_academica?:
-    | {
-        codigo_comision_o_llamado: string;
-        docente_o_tribunal: string;
-        periodo: string;
-      }
-    | {
-        codigo_comision_o_llamado: string;
-        docente_o_tribunal: string;
-        periodo: string;
-      }[]
-    | null;
 }
 
 interface CertificadoRow {
@@ -176,6 +222,97 @@ function unwrapRelation<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
+export const SUPABASE_USERS_MIGRATION_SQL = `create table if not exists public.carreras (
+  id uuid primary key default gen_random_uuid(),
+  codigo text unique not null,
+  nombre text unique not null,
+  facultad text not null default 'Facultad de Ingeniería y Ciencias Exactas',
+  plan_codigo text not null default 'Plan 2023 · Res. CS 412/22',
+  duracion_anios integer not null default 5,
+  sede text not null default 'Campus Central',
+  created_at timestamptz default now()
+);
+alter table public.usuarios drop constraint if exists usuarios_id_fkey;
+alter table public.usuarios alter column id set default gen_random_uuid();
+alter table public.usuarios alter column dni drop not null;
+alter table public.usuarios alter column legajo drop not null;
+alter table public.usuarios add column if not exists estado_aprobacion text not null default 'aprobado';
+alter table public.materias add column if not exists carrera text default 'Ingeniería en Sistemas de Información';
+alter table public.oferta_academica add column if not exists carrera text default 'Ingeniería en Sistemas de Información';
+drop policy if exists "Lectura usuarios autenticados" on public.usuarios;
+drop policy if exists "Gestión usuarios autenticados y registro" on public.usuarios;
+create policy "Gestión usuarios autenticados y registro" on public.usuarios for all to authenticated using (true) with check (true);
+drop policy if exists "Registro inicial usuario" on public.usuarios;
+create policy "Registro inicial usuario" on public.usuarios for insert to anon with check (rol in ('alumno', 'docente'));
+alter table public.carreras enable row level security;
+drop policy if exists "Lectura publica carreras para registro" on public.carreras;
+create policy "Lectura publica carreras para registro" on public.carreras for select to anon, authenticated using (true);
+drop policy if exists "Gestión carreras autenticada" on public.carreras;
+create policy "Gestión carreras autenticada" on public.carreras for all to authenticated using (true) with check (true);
+insert into public.usuarios (id, email, nombre_completo, dni, legajo, rol, estado_aprobacion, regularidad)
+select au.id, lower(au.email), coalesce(nullif(au.raw_user_meta_data->>'nombre_completo', ''), split_part(au.email, '@', 1)), coalesce(nullif(au.raw_user_meta_data->>'dni', ''), 'PEND-' || substr(replace(au.id::text, '-', ''), 1, 6)), 'PEND-' || substr(replace(au.id::text, '-', ''), 1, 4), case when (au.raw_user_meta_data->>'rol') in ('alumno', 'docente', 'admin') then (au.raw_user_meta_data->>'rol') else 'alumno' end, 'pendiente', 'Pendiente de Aprobación'
+from auth.users au
+where au.email is not null and not exists (select 1 from public.usuarios pu where pu.id = au.id or lower(pu.email) = lower(au.email));`;
+
+export async function checkSupabaseAdminSetupError(): Promise<string | null> {
+  if (!isSupabaseConfigured) return null;
+  const supabase = getSupabaseClient();
+  const [colCheck, careerCheck] = await Promise.all([
+    supabase.from('usuarios').select('estado_aprobacion').limit(1),
+    supabase.from('carreras').select('id').limit(1),
+  ]);
+
+  if (colCheck.error && isMissingColumnError(colCheck.error, 'estado_aprobacion')) {
+    return 'Tu base de Supabase usa el esquema anterior (falta la columna estado_aprobacion y las políticas de escritura/registro en public.usuarios). Ejecutá el SQL de actualización para habilitar altas, aprobaciones y sincronizar cuentas existentes en Auth.';
+  }
+  if (careerCheck.error) {
+    return 'Tu base de Supabase aún no tiene aplicadas las tablas/políticas actualizadas (carreras y permisos completos de usuarios). Ejecutá el SQL de actualización en Supabase SQL Editor.';
+  }
+  return null;
+}
+
+function isMissingColumnError(
+  error: { message?: string; code?: string } | null | undefined,
+  columnName?: string,
+): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? '').toLowerCase();
+  const isMissing =
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find') ||
+    msg.includes('schema cache');
+  if (!isMissing) return false;
+  return columnName ? msg.includes(columnName.toLowerCase()) : true;
+}
+
+function isRlsOrPermissionError(
+  error: { message?: string; code?: string } | null | undefined,
+): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    error.code === '42501' ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied')
+  );
+}
+
+function deriveApprovalStatus(row: UsuarioRow): AccountApprovalStatus {
+  if (
+    row.estado_aprobacion === 'pendiente' ||
+    row.estado_aprobacion === 'aprobado' ||
+    row.estado_aprobacion === 'rechazado'
+  ) {
+    return row.estado_aprobacion;
+  }
+  const reg = (row.regularidad ?? '').toLowerCase();
+  if (reg.includes('pendiente')) return 'pendiente';
+  if (reg.includes('rechazad') || reg.includes('suspendid')) return 'rechazado';
+  return 'aprobado';
+}
+
 function mapUsuarioRow(row: UsuarioRow): StudentProfile {
   const defaultAvatar =
     row.rol === 'alumno'
@@ -185,6 +322,7 @@ function mapUsuarioRow(row: UsuarioRow): StudentProfile {
   return {
     id: row.id,
     rol: row.rol,
+    approvalStatus: deriveApprovalStatus(row),
     legajo: row.legajo ?? 'SIN-LEG',
     fullName: row.nombre_completo,
     dni: row.dni ?? '—',
@@ -192,11 +330,12 @@ function mapUsuarioRow(row: UsuarioRow): StudentProfile {
     phone: row.telefono ?? '—',
     career: row.carrera ?? DEFAULT_CAREER,
     faculty: row.facultad ?? FACULTY_NAME,
-    planCode: row.plan_codigo ?? 'Res. N° 1096/15 CGE',
+    planCode: row.plan_codigo ?? 'Plan 2023 · Res. CS 412/22',
     cohort: row.cohorte ?? 2026,
-    campus: row.sede ?? 'Sede Central',
+    campus: row.sede ?? 'Campus Central',
     regularityStatus: row.regularidad ?? 'Regular Activo',
     avatarUrl: row.avatar_url || defaultAvatar,
+    createdAt: row.created_at ?? undefined,
   };
 }
 
@@ -228,10 +367,171 @@ function mapEstadoToHistory(estado: string): RecordResultType | null {
   return null;
 }
 
+export async function registerUserAccount(
+  payload: RegistrationPayload,
+): Promise<StudentProfile> {
+  if (!isSupabaseConfigured) {
+    return mockRegisterUser(payload);
+  }
+
+  const supabase = getSupabaseClient();
+  const cleanEmail = payload.email.trim().toLowerCase();
+  const cleanName = payload.fullName.trim();
+  const cleanDni = payload.dni.trim();
+  const cleanPhone = payload.phone?.trim() || null;
+  const cleanCareer = payload.career || DEFAULT_CAREER;
+  const cleanCampus = payload.campus?.trim() || 'Campus Central';
+
+  const { data: authData, error: authErr } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password: payload.password,
+    options: {
+      data: {
+        nombre_completo: cleanName,
+        rol: payload.rol,
+        dni: cleanDni,
+        telefono: cleanPhone,
+        carrera: cleanCareer,
+        sede: cleanCampus,
+        estado_aprobacion: 'pendiente',
+      },
+    },
+  });
+
+  let targetUserId = authData.user?.id;
+  let hasActiveSession = Boolean(authData.session);
+
+  const alreadyRegisteredInAuth =
+    Boolean(authErr && authErr.message.toLowerCase().includes('already registered')) ||
+    (Boolean(authData.user) &&
+      Array.isArray(authData.user?.identities) &&
+      authData.user?.identities.length === 0);
+
+  if (alreadyRegisteredInAuth) {
+    // Si el usuario ya existía en Auth (por ej. de un intento previo sin fila en public.usuarios),
+    // verificamos contraseña e intentamos crearle el perfil pendiente si aún no existe.
+    const { data: signInData, error: signInErr } =
+      await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: payload.password,
+      });
+
+    if (signInErr || !signInData.user) {
+      throw new Error('Ya existe una cuenta registrada con ese correo.');
+    }
+
+    const { data: existingProfile } = await supabase
+      .from('usuarios')
+      .select('id')
+      .or(`id.eq.${signInData.user.id},email.ilike.${cleanEmail}`)
+      .maybeSingle();
+
+    if (existingProfile) {
+      await supabase.auth.signOut();
+      throw new Error('Ya existe una cuenta registrada con ese correo.');
+    }
+
+    targetUserId = signInData.user.id;
+    hasActiveSession = true;
+  } else if (authErr || !targetUserId) {
+    throw new Error(authErr?.message ?? 'No se pudo completar el registro.');
+  }
+
+  const pendingLegajo = `PEND-${Math.floor(1000 + Math.random() * 8999)}`;
+  const baseInsert = {
+    id: targetUserId,
+    email: cleanEmail,
+    nombre_completo: cleanName,
+    dni: cleanDni,
+    telefono: cleanPhone,
+    legajo: pendingLegajo,
+    rol: payload.rol,
+    carrera: cleanCareer,
+    facultad: FACULTY_NAME,
+    plan_codigo:
+      payload.rol === 'docente' ? 'Cuerpo Docente' : 'Plan 2023 · Res. CS 412/22',
+    cohorte: new Date().getFullYear(),
+    sede: cleanCampus,
+    regularidad: 'Pendiente de Aprobación',
+  };
+
+  let { data: userRow, error: insertErr } = await supabase
+    .from('usuarios')
+    .insert({ ...baseInsert, estado_aprobacion: 'pendiente' })
+    .select('*')
+    .single();
+
+  if (insertErr && isMissingColumnError(insertErr, 'estado_aprobacion')) {
+    const retry = await supabase
+      .from('usuarios')
+      .insert(baseInsert)
+      .select('*')
+      .single();
+    userRow = retry.data;
+    insertErr = retry.error;
+  }
+
+  // Si un trigger en Postgres (on_auth_user_created) ya insertó la fila, la devolvemos sin error
+  if (insertErr && insertErr.code === '23505') {
+    const { data: existingRow } = await supabase
+      .from('usuarios')
+      .select('*')
+      .eq('id', targetUserId)
+      .maybeSingle();
+    if (hasActiveSession) {
+      await supabase.auth.signOut();
+    }
+    if (existingRow) {
+      return mapUsuarioRow(existingRow as UsuarioRow);
+    }
+    return {
+      id: targetUserId,
+      rol: payload.rol,
+      approvalStatus: 'pendiente',
+      legajo: pendingLegajo,
+      fullName: cleanName,
+      dni: cleanDni,
+      email: cleanEmail,
+      phone: cleanPhone ?? '—',
+      career: cleanCareer,
+      faculty: FACULTY_NAME,
+      planCode:
+        payload.rol === 'docente' ? 'Cuerpo Docente' : 'Plan 2023 · Res. CS 412/22',
+      cohort: new Date().getFullYear(),
+      campus: cleanCampus,
+      regularityStatus: 'Pendiente de Aprobación',
+      avatarUrl:
+        payload.rol === 'alumno'
+          ? DEFAULT_STUDENT_AVATAR_URL
+          : DEFAULT_FACULTY_AVATAR_URL,
+    };
+  }
+
+  if (hasActiveSession) {
+    await supabase.auth.signOut();
+  }
+
+  if (insertErr) {
+    if (isRlsOrPermissionError(insertErr)) {
+      throw new Error(
+        'La cuenta se creó en Supabase Auth, pero las políticas RLS de public.usuarios bloquearon guardar el perfil pendiente. El administrador debe ejecutar supabase/schema.sql en el SQL Editor de Supabase.',
+      );
+    }
+    throw new Error(
+      `Cuenta creada en Auth, pero falló el registro de perfil: ${insertErr.message}`,
+    );
+  }
+
+  return mapUsuarioRow(userRow as UsuarioRow);
+}
+
 export async function fetchUsuarioById(
   userId: string,
   fallbackEmail?: string,
 ): Promise<StudentProfile> {
+  if (!isSupabaseConfigured) {
+    return mockFetchUsuario(fallbackEmail || userId);
+  }
   const supabase = getSupabaseClient();
 
   const { data: byId, error: idErr } = await supabase
@@ -250,10 +550,11 @@ export async function fetchUsuarioById(
   }
 
   if (fallbackEmail) {
+    const cleanEmail = fallbackEmail.trim().toLowerCase();
     const { data: byEmail, error: emailErr } = await supabase
       .from('usuarios')
       .select('*')
-      .eq('email', fallbackEmail)
+      .ilike('email', cleanEmail)
       .maybeSingle();
 
     if (emailErr) {
@@ -266,23 +567,184 @@ export async function fetchUsuarioById(
     }
   }
 
+  // Si la cuenta existe en Supabase Auth pero no tiene fila en public.usuarios,
+  // creamos su solicitud pendiente automáticamente ahora que el usuario está autenticado.
+  const { data: authUserRes } = await supabase.auth.getUser();
+  const authUser = authUserRes?.user;
+  const meta = (authUser?.user_metadata ?? {}) as Record<string, unknown>;
+  const resolvedEmail = (authUser?.email ?? fallbackEmail ?? '').trim().toLowerCase();
+
+  if (authUser && authUser.id === userId && resolvedEmail) {
+    const metaRole: UserRole =
+      meta.rol === 'docente'
+        ? 'docente'
+        : meta.rol === 'admin'
+        ? 'admin'
+        : 'alumno';
+    const fallbackName = resolvedEmail
+      .split('@')[0]
+      .replace(/[._-]+/g, ' ')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+
+    const recoveredBase = {
+      id: authUser.id,
+      email: resolvedEmail,
+      nombre_completo: meta.nombre_completo
+        ? String(meta.nombre_completo)
+        : fallbackName,
+      dni: meta.dni
+        ? String(meta.dni)
+        : `PEND-${authUser.id.replace(/-/g, '').slice(0, 6)}`,
+      telefono: meta.telefono ? String(meta.telefono) : null,
+      legajo: `PEND-${Math.floor(1000 + Math.random() * 8999)}`,
+      rol: metaRole === 'admin' ? 'alumno' : metaRole,
+      carrera: meta.carrera ? String(meta.carrera) : DEFAULT_CAREER,
+      facultad: FACULTY_NAME,
+      plan_codigo:
+        metaRole === 'docente' ? 'Cuerpo Docente' : 'Plan 2023 · Res. CS 412/22',
+      cohorte: new Date().getFullYear(),
+      sede: meta.sede ? String(meta.sede) : 'Campus Central',
+      regularidad: 'Pendiente de Aprobación',
+    };
+
+    let inserted = await supabase
+      .from('usuarios')
+      .insert({ ...recoveredBase, estado_aprobacion: 'pendiente' })
+      .select('*')
+      .maybeSingle();
+
+    if (
+      inserted.error &&
+      isMissingColumnError(inserted.error, 'estado_aprobacion')
+    ) {
+      inserted = await supabase
+        .from('usuarios')
+        .insert(recoveredBase)
+        .select('*')
+        .maybeSingle();
+    }
+
+    if (inserted.data) {
+      return mapUsuarioRow(inserted.data as UsuarioRow);
+    }
+
+    if (inserted.error && isRlsOrPermissionError(inserted.error)) {
+      throw new Error(
+        'Tu cuenta existe en Auth, pero Supabase bloqueó registrar tu solicitud pendiente en public.usuarios por falta de políticas RLS. El administrador debe ejecutar el SQL de permisos desde Gestión > Usuarios y Aprobaciones.',
+      );
+    }
+  }
+
   throw new Error(
     'Usuario autenticado sin registro asociado en public.usuarios.',
   );
 }
 
-/**
- * Carga el plan de estudios completo desde materias y correlativas (incluyendo carrera).
- */
+export async function fetchCareers(): Promise<Career[]> {
+  if (!isSupabaseConfigured) {
+    return mockFetchCareers();
+  }
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('carreras')
+    .select('*')
+    .order('nombre', { ascending: true });
+
+  if (error) {
+    return mockFetchCareers();
+  }
+
+  return ((data ?? []) as CarreraRow[]).map((c) => ({
+    id: c.id,
+    code: c.codigo,
+    name: c.nombre,
+    faculty: c.facultad,
+    planCode: c.plan_codigo,
+    durationYears: c.duracion_anios,
+    campus: c.sede,
+  }));
+}
+
+export async function createCareerInDb(
+  data: Omit<Career, 'id'>,
+): Promise<Career> {
+  if (!isSupabaseConfigured) {
+    return mockCreateCareer(data);
+  }
+  const supabase = getSupabaseClient();
+  const { data: row, error } = await supabase
+    .from('carreras')
+    .insert({
+      codigo: data.code.trim().toUpperCase(),
+      nombre: data.name.trim(),
+      facultad: data.faculty.trim(),
+      plan_codigo: data.planCode.trim(),
+      duracion_anios: data.durationYears,
+      sede: data.campus.trim(),
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    throw new Error(`Error al crear carrera: ${error.message}`);
+  }
+  const c = row as CarreraRow;
+  return {
+    id: c.id,
+    code: c.codigo,
+    name: c.nombre,
+    faculty: c.facultad,
+    planCode: c.plan_codigo,
+    durationYears: c.duracion_anios,
+    campus: c.sede,
+  };
+}
+
+export async function updateCareerInDb(career: Career): Promise<Career> {
+  if (!isSupabaseConfigured) {
+    return mockUpdateCareer(career);
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('carreras')
+    .update({
+      codigo: career.code.trim().toUpperCase(),
+      nombre: career.name.trim(),
+      facultad: career.faculty.trim(),
+      plan_codigo: career.planCode.trim(),
+      duracion_anios: career.durationYears,
+      sede: career.campus.trim(),
+    })
+    .eq('id', career.id);
+
+  if (error) {
+    throw new Error(`Error al actualizar carrera: ${error.message}`);
+  }
+  return career;
+}
+
+export async function deleteCareerInDb(careerId: string): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockDeleteCareer(careerId);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('carreras').delete().eq('id', careerId);
+  if (error) {
+    throw new Error(`Error al eliminar carrera: ${error.message}`);
+  }
+}
+
 export async function fetchSubjectsWithCorrelatives(): Promise<Subject[]> {
+  if (!isSupabaseConfigured) {
+    return mockFetchSubjects();
+  }
   const supabase = getSupabaseClient();
 
   const [materiasRes, correlativasRes] = await Promise.all([
     supabase
       .from('materias')
-      .select(
-        'codigo, nombre, carrera, anio, regimen, horas_semanales, creditos, es_optativa',
-      )
+      .select('*')
       .order('anio', { ascending: true })
       .order('codigo', { ascending: true }),
     supabase
@@ -326,13 +788,330 @@ export async function fetchSubjectsWithCorrelatives(): Promise<Subject[]> {
   });
 }
 
-/**
- * Carga comisiones y mesas de examen desde oferta_academica (multi-carrera).
- */
+export async function createSubjectInDb(subject: Subject): Promise<Subject> {
+  if (!isSupabaseConfigured) {
+    return mockCreateSubject(subject);
+  }
+  const supabase = getSupabaseClient();
+  const code = subject.code.trim().toUpperCase();
+
+  const baseSubject = {
+    codigo: code,
+    nombre: subject.name.trim(),
+    anio: subject.year,
+    regimen: subject.term,
+    horas_semanales: subject.weeklyHours,
+    creditos: subject.credits,
+    es_optativa: Boolean(subject.isElective),
+  };
+
+  let { error } = await supabase.from('materias').insert({
+    ...baseSubject,
+    carrera: subject.career ?? DEFAULT_CAREER,
+  });
+
+  if (error && isMissingColumnError(error, 'carrera')) {
+    const retry = await supabase.from('materias').insert(baseSubject);
+    error = retry.error;
+  }
+
+  if (error) {
+    throw new Error(`Error al crear asignatura: ${error.message}`);
+  }
+
+  const corrRows: {
+    materia_codigo: string;
+    correlativa_codigo: string;
+    tipo_requisito: 'regular_cursar' | 'aprobada_cursar' | 'aprobada_final';
+  }[] = [
+    ...subject.reqRegularToEnroll.map((c) => ({
+      materia_codigo: code,
+      correlativa_codigo: c,
+      tipo_requisito: 'regular_cursar' as const,
+    })),
+    ...subject.reqApprovedToEnroll.map((c) => ({
+      materia_codigo: code,
+      correlativa_codigo: c,
+      tipo_requisito: 'aprobada_cursar' as const,
+    })),
+    ...subject.reqApprovedToPassFinal.map((c) => ({
+      materia_codigo: code,
+      correlativa_codigo: c,
+      tipo_requisito: 'aprobada_final' as const,
+    })),
+  ];
+
+  if (corrRows.length > 0) {
+    const { error: corrErr } = await supabase.from('correlativas').insert(corrRows);
+    if (corrErr) {
+      throw new Error(
+        `Asignatura creada, pero falló guardar correlativas: ${corrErr.message}`,
+      );
+    }
+  }
+
+  return { ...subject, code };
+}
+
+export async function updateSubjectInDb(subject: Subject): Promise<Subject> {
+  if (!isSupabaseConfigured) {
+    return mockUpdateSubject(subject);
+  }
+  const supabase = getSupabaseClient();
+  const basePatch = {
+    nombre: subject.name.trim(),
+    anio: subject.year,
+    regimen: subject.term,
+    horas_semanales: subject.weeklyHours,
+    creditos: subject.credits,
+    es_optativa: Boolean(subject.isElective),
+  };
+
+  let { error } = await supabase
+    .from('materias')
+    .update({
+      ...basePatch,
+      carrera: subject.career ?? DEFAULT_CAREER,
+    })
+    .eq('codigo', subject.code);
+
+  if (error && isMissingColumnError(error, 'carrera')) {
+    const retry = await supabase
+      .from('materias')
+      .update(basePatch)
+      .eq('codigo', subject.code);
+    error = retry.error;
+  }
+
+  if (error) {
+    throw new Error(`Error al actualizar asignatura: ${error.message}`);
+  }
+
+  const { error: delErr } = await supabase
+    .from('correlativas')
+    .delete()
+    .eq('materia_codigo', subject.code);
+  if (delErr) {
+    throw new Error(
+      `Error al actualizar correlativas previas: ${delErr.message}`,
+    );
+  }
+
+  const corrRows = [
+    ...subject.reqRegularToEnroll.map((c) => ({
+      materia_codigo: subject.code,
+      correlativa_codigo: c,
+      tipo_requisito: 'regular_cursar' as const,
+    })),
+    ...subject.reqApprovedToEnroll.map((c) => ({
+      materia_codigo: subject.code,
+      correlativa_codigo: c,
+      tipo_requisito: 'aprobada_cursar' as const,
+    })),
+    ...subject.reqApprovedToPassFinal.map((c) => ({
+      materia_codigo: subject.code,
+      correlativa_codigo: c,
+      tipo_requisito: 'aprobada_final' as const,
+    })),
+  ];
+  if (corrRows.length > 0) {
+    const { error: corrErr } = await supabase
+      .from('correlativas')
+      .insert(corrRows);
+    if (corrErr) {
+      throw new Error(
+        `Error al guardar nuevas correlativas: ${corrErr.message}`,
+      );
+    }
+  }
+
+  return subject;
+}
+
+export async function deleteSubjectInDb(code: string): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockDeleteSubject(code);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('materias').delete().eq('codigo', code);
+  if (error) {
+    throw new Error(`Error al eliminar asignatura: ${error.message}`);
+  }
+}
+
+export async function importOfficialCgePlansInDb(): Promise<{
+  careersCount: number;
+  subjectsCount: number;
+  correlativesCount: number;
+}> {
+  if (!isSupabaseConfigured) {
+    return mockImportOfficialCgePlans();
+  }
+  const supabase = getSupabaseClient();
+
+  // 1. Sincronizar carreras por código o nombre sin chocar con unique constraints
+  const { data: existingCareersData, error: carReadErr } = await supabase
+    .from('carreras')
+    .select('id, codigo, nombre');
+
+  if (carReadErr) {
+    throw new Error(
+      `No se pudo acceder a public.carreras (${carReadErr.message}). Ejecutá primero el SQL de actualización de esquema.`,
+    );
+  }
+
+  const existingCareers = (existingCareersData ?? []) as {
+    id: string;
+    codigo: string;
+    nombre: string;
+  }[];
+
+  for (const spec of CGE_CAREER_SPECS) {
+    const match = existingCareers.find(
+      (c) =>
+        c.codigo.toUpperCase() === spec.code.toUpperCase() ||
+        c.nombre.toLowerCase() === spec.name.toLowerCase(),
+    );
+    if (match) {
+      const { error: updErr } = await supabase
+        .from('carreras')
+        .update({
+          codigo: spec.code,
+          nombre: spec.name,
+          facultad: spec.faculty,
+          plan_codigo: spec.planCode,
+          duracion_anios: spec.durationYears,
+          sede: spec.campus,
+        })
+        .eq('id', match.id);
+      if (updErr) {
+        throw new Error(`Error al actualizar carrera ${spec.code}: ${updErr.message}`);
+      }
+    } else {
+      const { error: insErr } = await supabase.from('carreras').insert({
+        codigo: spec.code,
+        nombre: spec.name,
+        facultad: spec.faculty,
+        plan_codigo: spec.planCode,
+        duracion_anios: spec.durationYears,
+        sede: spec.campus,
+      });
+      if (insErr) {
+        throw new Error(`Error al insertar carrera ${spec.code}: ${insErr.message}`);
+      }
+    }
+  }
+
+  // 2. Upsert de todas las asignaturas (PET, TSG, TSTA, TSMI)
+  const subjectPayloadWithCareer = CGE_SUBJECTS.map((s) => ({
+    codigo: s.code,
+    nombre: s.name,
+    carrera: s.career ?? DEFAULT_CAREER,
+    anio: s.year,
+    regimen: s.term,
+    horas_semanales: s.weeklyHours,
+    creditos: s.credits,
+    es_optativa: Boolean(s.isElective),
+  }));
+
+  let { error: matErr } = await supabase
+    .from('materias')
+    .upsert(subjectPayloadWithCareer, { onConflict: 'codigo' });
+
+  if (matErr && isMissingColumnError(matErr, 'carrera')) {
+    const subjectPayloadBase = CGE_SUBJECTS.map((s) => ({
+      codigo: s.code,
+      nombre: s.name,
+      anio: s.year,
+      regimen: s.term,
+      horas_semanales: s.weeklyHours,
+      creditos: s.credits,
+      es_optativa: Boolean(s.isElective),
+    }));
+    const retry = await supabase
+      .from('materias')
+      .upsert(subjectPayloadBase, { onConflict: 'codigo' });
+    matErr = retry.error;
+  }
+
+  if (matErr) {
+    throw new Error(`Error al cargar asignaturas CGE: ${matErr.message}`);
+  }
+
+  // 3. Reemplazar correlativas de las asignaturas CGE sincronizadas
+  const cgeCodes = CGE_SUBJECTS.map((s) => s.code);
+  const { error: delCorrErr } = await supabase
+    .from('correlativas')
+    .delete()
+    .in('materia_codigo', cgeCodes);
+
+  if (delCorrErr) {
+    throw new Error(
+      `Error al limpiar correlativas previas CGE: ${delCorrErr.message}`,
+    );
+  }
+
+  const corrRows: {
+    materia_codigo: string;
+    correlativa_codigo: string;
+    tipo_requisito: 'regular_cursar' | 'aprobada_cursar' | 'aprobada_final';
+  }[] = [];
+
+  for (const s of CGE_SUBJECTS) {
+    for (const req of s.reqRegularToEnroll) {
+      corrRows.push({
+        materia_codigo: s.code,
+        correlativa_codigo: req,
+        tipo_requisito: 'regular_cursar',
+      });
+    }
+    for (const req of s.reqApprovedToEnroll) {
+      corrRows.push({
+        materia_codigo: s.code,
+        correlativa_codigo: req,
+        tipo_requisito: 'aprobada_cursar',
+      });
+    }
+    for (const req of s.reqApprovedToPassFinal) {
+      corrRows.push({
+        materia_codigo: s.code,
+        correlativa_codigo: req,
+        tipo_requisito: 'aprobada_final',
+      });
+    }
+  }
+
+  const BATCH_SIZE = 200;
+  for (let i = 0; i < corrRows.length; i += BATCH_SIZE) {
+    const batch = corrRows.slice(i, i + BATCH_SIZE);
+    const { error: corrErr } = await supabase
+      .from('correlativas')
+      .upsert(batch, {
+        onConflict: 'materia_codigo,correlativa_codigo,tipo_requisito',
+        ignoreDuplicates: true,
+      });
+    if (corrErr) {
+      throw new Error(
+        `Error al cargar correlativas CGE: ${corrErr.message}`,
+      );
+    }
+  }
+
+  return {
+    careersCount: CGE_CAREER_SPECS.length,
+    subjectsCount: CGE_SUBJECTS.length,
+    correlativesCount: corrRows.length,
+  };
+}
+
 export async function fetchAcademicOffer(): Promise<{
   commissions: Commission[];
   examTables: ExamTable[];
 }> {
+  if (!isSupabaseConfigured) {
+    return mockFetchOffer();
+  }
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('oferta_academica')
@@ -399,6 +1178,9 @@ export async function fetchStudentInscripcionesAndHistory(
   examEnrollments: ExamEnrollment[];
   records: AcademicRecordEntry[];
 }> {
+  if (!isSupabaseConfigured) {
+    return mockFetchStudentData(usuarioId);
+  }
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('inscripciones')
@@ -477,6 +1259,9 @@ export async function enrollInOferta(params: {
   condicion: 'Cursando' | 'Regular' | 'Libre';
   currentEnrolledCount: number;
 }): Promise<{ receiptCode: string; enrollmentId: string; enrolledAt: string }> {
+  if (!isSupabaseConfigured) {
+    return mockEnrollInOferta(params);
+  }
   const supabase = getSupabaseClient();
   const receiptCode = generateVerificationCode(
     params.tipo === 'cursada' ? 'GUAR' : 'EXA',
@@ -518,6 +1303,10 @@ export async function dropInscripcion(params: {
   ofertaId: string;
   currentEnrolledCount: number;
 }): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockDropInscripcion(params);
+    return;
+  }
   const supabase = getSupabaseClient();
 
   const { error } = await supabase
@@ -535,13 +1324,12 @@ export async function dropInscripcion(params: {
     .eq('id', params.ofertaId);
 }
 
-/**
- * Para Docentes y Admin: lista todas las comisiones/actas de todas las carreras (para admin)
- * o las asignadas al docente.
- */
 export async function fetchManagementActas(
   profile: StudentProfile,
 ): Promise<AcademicActa[]> {
+  if (!isSupabaseConfigured) {
+    return mockFetchActas();
+  }
   const supabase = getSupabaseClient();
 
   let ofertaQuery = supabase
@@ -652,6 +1440,10 @@ export async function updateInscripcionGradeAndState(
   inscripcionId: string,
   patch: Partial<ActaRosterRow>,
 ): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockUpdateActaRow(inscripcionId, patch);
+    return;
+  }
   const supabase = getSupabaseClient();
   const payload: { estado?: string; nota?: number | null } = {};
   if (patch.condition !== undefined) payload.estado = patch.condition;
@@ -673,6 +1465,9 @@ export async function closeActaInDb(params: {
   acta: AcademicActa;
   docenteId: string;
 }): Promise<string> {
+  if (!isSupabaseConfigured) {
+    return mockCloseActa(params.acta);
+  }
   const supabase = getSupabaseClient();
   let actaRecordId = params.acta.actaId;
 
@@ -717,28 +1512,62 @@ export async function closeActaInDb(params: {
   return actaRecordId;
 }
 
+export async function reopenActaInDb(acta: AcademicActa): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockReopenActa(acta);
+    return;
+  }
+  if (!acta.actaId) return;
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('actas')
+    .update({ estado: 'Abierta' })
+    .eq('id', acta.actaId);
+
+  if (error) {
+    throw new Error(`Error al reabrir el acta: ${error.message}`);
+  }
+}
+
 export async function createCommissionInDb(
   comData: Omit<Commission, 'id' | 'enrolledCount'>,
 ): Promise<Commission> {
+  if (!isSupabaseConfigured) {
+    return mockCreateCommission(comData);
+  }
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
+  const baseCommission = {
+    tipo: 'cursada' as const,
+    materia_codigo: comData.subjectCode,
+    codigo_comision_o_llamado: comData.code,
+    turno: comData.shift,
+    horario_o_hora: comData.schedule,
+    docente_id: comData.professorId ?? null,
+    docente_o_tribunal: comData.professor,
+    aula: comData.buildingRoom,
+    cupo_maximo: comData.maxCapacity,
+    cupo_ocupado: 0,
+    periodo: comData.period,
+  };
+
+  let { data, error } = await supabase
     .from('oferta_academica')
     .insert({
-      tipo: 'cursada',
-      materia_codigo: comData.subjectCode,
+      ...baseCommission,
       carrera: comData.career ?? DEFAULT_CAREER,
-      codigo_comision_o_llamado: comData.code,
-      turno: comData.shift,
-      horario_o_hora: comData.schedule,
-      docente_id: comData.professorId ?? null,
-      docente_o_tribunal: comData.professor,
-      aula: comData.buildingRoom,
-      cupo_maximo: comData.maxCapacity,
-      cupo_ocupado: 0,
-      periodo: comData.period,
     })
     .select('*')
     .single();
+
+  if (error && isMissingColumnError(error, 'carrera')) {
+    const retry = await supabase
+      .from('oferta_academica')
+      .insert(baseCommission)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     throw new Error(`Error al crear comisión: ${error.message}`);
@@ -761,29 +1590,61 @@ export async function createCommissionInDb(
   };
 }
 
+export async function deleteCommissionInDb(commissionId: string): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockDeleteCommission(commissionId);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('oferta_academica')
+    .delete()
+    .eq('id', commissionId);
+  if (error) {
+    throw new Error(`Error al eliminar comisión: ${error.message}`);
+  }
+}
+
 export async function createExamTableInDb(
   tableData: Omit<ExamTable, 'id' | 'enrolledCount'>,
 ): Promise<ExamTable> {
+  if (!isSupabaseConfigured) {
+    return mockCreateExamTable(tableData);
+  }
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
+  const baseExam = {
+    tipo: 'examen_final' as const,
+    materia_codigo: tableData.subjectCode,
+    codigo_comision_o_llamado: tableData.callLabel,
+    horario_o_hora: tableData.time,
+    fecha_examen: tableData.date,
+    docente_id: tableData.professorId ?? null,
+    docente_o_tribunal: tableData.tribunal,
+    aula: tableData.room,
+    cupo_maximo: tableData.maxCapacity,
+    cupo_ocupado: 0,
+    periodo: tableData.turnName,
+    condiciones_permitidas: tableData.allowedConditions,
+  };
+
+  let { data, error } = await supabase
     .from('oferta_academica')
     .insert({
-      tipo: 'examen_final',
-      materia_codigo: tableData.subjectCode,
+      ...baseExam,
       carrera: tableData.career ?? DEFAULT_CAREER,
-      codigo_comision_o_llamado: tableData.callLabel,
-      horario_o_hora: tableData.time,
-      fecha_examen: tableData.date,
-      docente_id: tableData.professorId ?? null,
-      docente_o_tribunal: tableData.tribunal,
-      aula: tableData.room,
-      cupo_maximo: tableData.maxCapacity,
-      cupo_ocupado: 0,
-      periodo: tableData.turnName,
-      condiciones_permitidas: tableData.allowedConditions,
     })
     .select('*')
     .single();
+
+  if (error && isMissingColumnError(error, 'carrera')) {
+    const retry = await supabase
+      .from('oferta_academica')
+      .insert(baseExam)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     throw new Error(`Error al crear mesa de examen: ${error.message}`);
@@ -811,35 +1672,42 @@ export async function createExamTableInDb(
   };
 }
 
-export async function fetchStudentsDirectory(): Promise<CampusStudentSummary[]> {
+export async function deleteExamTableInDb(examTableId: string): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockDeleteExamTable(examTableId);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('oferta_academica')
+    .delete()
+    .eq('id', examTableId);
+  if (error) {
+    throw new Error(`Error al eliminar mesa de examen: ${error.message}`);
+  }
+}
+
+export async function fetchAllCampusUsers(): Promise<CampusStudentSummary[]> {
+  if (!isSupabaseConfigured) {
+    return mockFetchAllUsers();
+  }
   const supabase = getSupabaseClient();
   const [usersRes, insRes] = await Promise.all([
-    supabase
-      .from('usuarios')
-      .select(
-        'id, legajo, nombre_completo, dni, carrera, cohorte, regularidad',
-      )
-      .eq('rol', 'alumno')
-      .order('nombre_completo', { ascending: true }),
+    supabase.from('usuarios').select('*'),
     supabase.from('inscripciones').select('usuario_id, estado, nota'),
   ]);
 
   if (usersRes.error) {
     throw new Error(
-      `Error al cargar padrón de alumnos: ${usersRes.error.message}`,
+      `Error al cargar padrón de usuarios: ${usersRes.error.message}`,
     );
   }
 
-  const users = (usersRes.data ?? []) as Pick<
-    UsuarioRow,
-    | 'id'
-    | 'legajo'
-    | 'nombre_completo'
-    | 'dni'
-    | 'carrera'
-    | 'cohorte'
-    | 'regularidad'
-  >[];
+  const users = ([...(usersRes.data ?? [])] as UsuarioRow[]).sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return tb - ta;
+  });
   const inscripciones = (insRes.data ?? []) as {
     usuario_id: string;
     estado: string;
@@ -865,18 +1733,283 @@ export async function fetchStudentsDirectory(): Promise<CampusStudentSummary[]> 
       legajo: u.legajo ?? 'S/L',
       fullName: u.nombre_completo,
       dni: u.dni ?? '—',
+      email: u.email,
+      phone: u.telefono ?? '—',
+      rol: u.rol,
+      approvalStatus: deriveApprovalStatus(u),
       career: u.carrera ?? DEFAULT_CAREER,
       cohort: u.cohorte ?? 2026,
+      campus: u.sede ?? 'Campus Central',
       regularity: u.regularidad ?? 'Regular Activo',
       approvedCount: approvedGrades.length,
       average: Number(avg.toFixed(2)),
+      createdAt: u.created_at ?? undefined,
     };
   });
+}
+
+export async function updateUserApprovalStatusInDb(
+  userId: string,
+  status: AccountApprovalStatus,
+  rol: UserRole,
+  currentLegajo?: string,
+): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockUpdateUserApprovalStatus(userId, status);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const needsLegajo =
+    status === 'aprobado' && (!currentLegajo || currentLegajo.startsWith('PEND'));
+  const num = Math.floor(1000 + Math.random() * 8999);
+  const nextLegajo = needsLegajo
+    ? rol === 'docente'
+      ? `DOC-${num}`
+      : rol === 'admin'
+      ? `ADM-${num}`
+      : `ALU-2026-${num}`
+    : currentLegajo;
+
+  const nextRegularity =
+    status === 'aprobado'
+      ? rol === 'docente'
+        ? 'Docente Activo'
+        : rol === 'admin'
+        ? 'Administrador General'
+        : 'Regular Activo'
+      : status === 'rechazado'
+      ? 'Acceso Rechazado'
+      : 'Pendiente de Aprobación';
+
+  const basePatch = {
+    legajo: nextLegajo,
+    regularidad: nextRegularity,
+  };
+
+  let { data, error } = await supabase
+    .from('usuarios')
+    .update({
+      ...basePatch,
+      estado_aprobacion: status,
+    })
+    .eq('id', userId)
+    .select('id');
+
+  if (error && isMissingColumnError(error, 'estado_aprobacion')) {
+    const retry = await supabase
+      .from('usuarios')
+      .update(basePatch)
+      .eq('id', userId)
+      .select('id');
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) {
+    throw new Error(`Error al actualizar aprobación: ${error.message}`);
+  }
+  if (!data || data.length === 0) {
+    throw new Error(
+      'No se pudo actualizar el usuario en Supabase (0 filas modificadas por políticas RLS). Ejecutá el SQL de permisos en tu base de Supabase.',
+    );
+  }
+}
+
+export async function adminCreateUserInDb(
+  payload: AdminCreateUserPayload,
+): Promise<CampusStudentSummary> {
+  if (!isSupabaseConfigured) {
+    return mockAdminCreateUser(payload);
+  }
+  const supabase = getSupabaseClient();
+  const cleanEmail = payload.email.trim().toLowerCase();
+  const num = Math.floor(1000 + Math.random() * 8999);
+  const legajo =
+    payload.legajo?.trim() ||
+    (payload.rol === 'docente'
+      ? `DOC-${num}`
+      : payload.rol === 'admin'
+      ? `ADM-${num}`
+      : `ALU-2026-${num}`);
+
+  // Creamos también la credencial en Supabase Auth sin cerrar la sesión del admin
+  let authUserId: string | undefined;
+  try {
+    const tempClient = createEphemeralSupabaseClient();
+    const { data: authData } = await tempClient.auth.signUp({
+      email: cleanEmail,
+      password: payload.password?.trim() || 'campus123',
+      options: {
+        data: {
+          nombre_completo: payload.fullName.trim(),
+          rol: payload.rol,
+        },
+      },
+    });
+    if (authData.user?.id) {
+      authUserId = authData.user.id;
+    }
+  } catch {
+    // Si Auth ya tiene el correo o rechaza signUp, continuamos intentando insertar en public.usuarios
+  }
+
+  const baseRow: Record<string, unknown> = {
+    ...(authUserId ? { id: authUserId } : {}),
+    email: cleanEmail,
+    nombre_completo: payload.fullName.trim(),
+    dni: payload.dni.trim(),
+    telefono: payload.phone?.trim() || null,
+    legajo,
+    rol: payload.rol,
+    carrera: payload.career,
+    facultad: payload.faculty?.trim() || FACULTY_NAME,
+    plan_codigo:
+      payload.planCode?.trim() ||
+      (payload.rol === 'docente'
+        ? 'Cuerpo Docente Titular'
+        : payload.rol === 'admin'
+        ? 'Dirección de Alumnos y Bedelía'
+        : 'Plan 2023 · Res. CS 412/22'),
+    cohorte: payload.cohort ?? new Date().getFullYear(),
+    sede: payload.campus?.trim() || 'Campus Central',
+    regularidad:
+      payload.regularityStatus?.trim() ||
+      (payload.rol === 'docente'
+        ? 'Docente Activo'
+        : payload.rol === 'admin'
+        ? 'Administrador General'
+        : 'Regular Activo'),
+  };
+
+  let { data, error } = await supabase
+    .from('usuarios')
+    .insert({
+      ...baseRow,
+      estado_aprobacion: payload.approvalStatus ?? 'aprobado',
+    })
+    .select('*')
+    .single();
+
+  if (error && isMissingColumnError(error, 'estado_aprobacion')) {
+    const retry = await supabase
+      .from('usuarios')
+      .insert(baseRow)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) {
+    throw new Error(`Error al crear usuario: ${error.message}`);
+  }
+
+  const u = data as UsuarioRow;
+  return {
+    id: u.id,
+    legajo: u.legajo ?? legajo,
+    fullName: u.nombre_completo,
+    dni: u.dni ?? '—',
+    email: u.email,
+    phone: u.telefono ?? '—',
+    rol: u.rol,
+    approvalStatus: deriveApprovalStatus(u),
+    career: u.carrera ?? DEFAULT_CAREER,
+    cohort: u.cohorte ?? 2026,
+    campus: u.sede ?? 'Campus Central',
+    regularity: u.regularidad ?? 'Regular Activo',
+    approvedCount: 0,
+    average: 0,
+    createdAt: u.created_at ?? undefined,
+  };
+}
+
+export async function adminUpdateUserInDb(
+  userId: string,
+  patch: Partial<CampusStudentSummary>,
+): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockAdminUpdateUser(userId, patch);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const basePayload: Record<string, unknown> = {};
+  if (patch.fullName !== undefined) basePayload.nombre_completo = patch.fullName;
+  if (patch.dni !== undefined) basePayload.dni = patch.dni;
+  if (patch.email !== undefined) basePayload.email = patch.email;
+  if (patch.phone !== undefined) basePayload.telefono = patch.phone;
+  if (patch.legajo !== undefined) basePayload.legajo = patch.legajo;
+  if (patch.rol !== undefined) basePayload.rol = patch.rol;
+  if (patch.career !== undefined) basePayload.carrera = patch.career;
+  if (patch.cohort !== undefined) basePayload.cohorte = patch.cohort;
+  if (patch.campus !== undefined) basePayload.sede = patch.campus;
+
+  if (patch.regularity !== undefined) {
+    basePayload.regularidad = patch.regularity;
+  } else if (patch.approvalStatus === 'pendiente') {
+    basePayload.regularidad = 'Pendiente de Aprobación';
+  } else if (patch.approvalStatus === 'rechazado') {
+    basePayload.regularidad = 'Acceso Rechazado';
+  }
+
+  const fullPayload =
+    patch.approvalStatus !== undefined
+      ? { ...basePayload, estado_aprobacion: patch.approvalStatus }
+      : basePayload;
+
+  let { data, error } = await supabase
+    .from('usuarios')
+    .update(fullPayload)
+    .eq('id', userId)
+    .select('id');
+
+  if (error && isMissingColumnError(error, 'estado_aprobacion')) {
+    const retry = await supabase
+      .from('usuarios')
+      .update(basePayload)
+      .eq('id', userId)
+      .select('id');
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) {
+    throw new Error(`Error al actualizar usuario: ${error.message}`);
+  }
+  if (!data || data.length === 0) {
+    throw new Error(
+      'No se pudo actualizar el usuario en Supabase (0 filas modificadas por políticas RLS). Ejecutá el SQL de permisos en tu base de Supabase.',
+    );
+  }
+}
+
+export async function adminDeleteUserInDb(userId: string): Promise<void> {
+  if (!isSupabaseConfigured) {
+    mockAdminDeleteUser(userId);
+    return;
+  }
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('usuarios')
+    .delete()
+    .eq('id', userId)
+    .select('id');
+  if (error) {
+    throw new Error(`Error al eliminar usuario: ${error.message}`);
+  }
+  if (!data || data.length === 0) {
+    throw new Error(
+      'No se pudo eliminar el usuario en Supabase (0 filas afectadas por políticas RLS).',
+    );
+  }
 }
 
 export async function fetchUserCertificates(
   usuarioId: string,
 ): Promise<CertificateRequest[]> {
+  if (!isSupabaseConfigured) {
+    return mockFetchCertificates(usuarioId);
+  }
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('certificados')
@@ -904,6 +2037,9 @@ export async function createUserCertificate(params: {
   type: CertificateType;
   recipient: string;
 }): Promise<CertificateRequest> {
+  if (!isSupabaseConfigured) {
+    return mockCreateCertificate(params);
+  }
   const supabase = getSupabaseClient();
   const randomFolio = Math.floor(4900 + Math.random() * 5000);
   const shortType = params.type.includes('Regular')

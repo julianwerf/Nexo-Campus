@@ -61,6 +61,11 @@ ion-searchbar.nexo-searchbar {
   padding: 0;
 }
 
+ion-segment.w-auto {
+  width: auto;
+  display: inline-flex;
+}
+
 @media print {
   .no-print,
   ion-menu,

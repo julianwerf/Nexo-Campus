@@ -33,6 +33,7 @@ interface SidebarProps {
   viewMode: WorkspaceViewMode;
   onChangeViewMode: (mode: WorkspaceViewMode) => void;
   profile: StudentProfile;
+  pendingApprovalsCount?: number;
   onLogout: () => void;
 }
 
@@ -48,7 +49,8 @@ const STUDENT_NAV = [
 const GESTION_NAV = [
   { path: '/gestion/actas', label: 'Actas y Calificaciones', icon: clipboardOutline },
   { path: '/gestion/oferta', label: 'Comisiones y Mesas', icon: layersOutline },
-  { path: '/gestion/padron', label: 'Padrón de Alumnos', icon: peopleOutline },
+  { path: '/gestion/carreras', label: 'Carreras y Planes', icon: schoolOutline },
+  { path: '/gestion/padron', label: 'Usuarios y Aprobaciones', icon: peopleOutline },
 ];
 
 const ROLE_LABELS: Record<StudentProfile['rol'], string> = {
@@ -62,6 +64,7 @@ export function Sidebar({
   viewMode,
   onChangeViewMode,
   profile,
+  pendingApprovalsCount = 0,
   onLogout,
 }: SidebarProps) {
   const location = useLocation();
@@ -70,7 +73,11 @@ export function Sidebar({
   const canSwitchModes = profile.rol === 'admin';
   const visibleGestionNav =
     profile.rol === 'docente'
-      ? GESTION_NAV.filter((item) => item.path !== '/gestion/padron')
+      ? GESTION_NAV.filter(
+          (item) =>
+            item.path !== '/gestion/padron' &&
+            item.path !== '/gestion/carreras',
+        )
       : GESTION_NAV;
 
   const navItems = viewMode === 'alumno' ? STUDENT_NAV : visibleGestionNav;
@@ -181,7 +188,17 @@ export function Sidebar({
                         }`}
                         aria-hidden="true"
                       />
-                      <IonLabel className="text-sm">{item.label}</IonLabel>
+                      <IonLabel className="text-sm">
+                        <span className="flex items-center justify-between gap-2">
+                          <span>{item.label}</span>
+                          {item.path === '/gestion/padron' &&
+                            pendingApprovalsCount > 0 && (
+                              <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                {pendingApprovalsCount}
+                              </span>
+                            )}
+                        </span>
+                      </IonLabel>
                     </IonItem>
                   </IonMenuToggle>
                 );

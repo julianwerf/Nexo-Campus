@@ -1,8 +1,9 @@
 import { IonIcon, IonLabel, IonSegment, IonSegmentButton } from '@ionic/react';
 import { arrowForwardOutline } from 'ionicons/icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AcademicRecordEntry,
+  Career,
   CourseEnrollment,
   Subject,
 } from '../types/academic';
@@ -15,30 +16,94 @@ import {
 import { StatusText } from './StatusText';
 
 interface CurriculumPlanViewProps {
+  careers?: Career[];
+  defaultCareer?: string;
   subjects: Subject[];
   records: AcademicRecordEntry[];
   courseEnrollments: CourseEnrollment[];
 }
 
 export function CurriculumPlanView({
+  careers = [],
+  defaultCareer,
   subjects,
   records,
   courseEnrollments,
 }: CurriculumPlanViewProps) {
+  const [selectedCareer, setSelectedCareer] = useState<string>('');
+  const initializedCareerRef = useRef(false);
   const [selectedCode, setSelectedCode] = useState<string>(
     subjects[0]?.code ?? '',
   );
   const [yearFilter, setYearFilter] = useState<string>('todos');
 
-  useEffect(() => {
-    if (subjects.length > 0 && !subjects.some((s) => s.code === selectedCode)) {
-      setSelectedCode(subjects[0].code);
+  const careerOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const c of careers) {
+      if (c.name) names.add(c.name);
     }
-  }, [subjects, selectedCode]);
+    for (const s of subjects) {
+      if (s.career) names.add(s.career);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [careers, subjects]);
+
+  useEffect(() => {
+    if (initializedCareerRef.current) return;
+    if (careerOptions.length === 0 && subjects.length === 0) return;
+
+    if (defaultCareer && subjects.some((s) => s.career === defaultCareer)) {
+      setSelectedCareer(defaultCareer);
+      initializedCareerRef.current = true;
+      return;
+    }
+
+    const firstWithSubjects = careerOptions.find((name) =>
+      subjects.some((s) => s.career === name),
+    );
+    if (firstWithSubjects) {
+      setSelectedCareer(firstWithSubjects);
+      initializedCareerRef.current = true;
+    } else if (careerOptions.length > 0) {
+      setSelectedCareer(careerOptions[0]);
+      initializedCareerRef.current = true;
+    } else {
+      setSelectedCareer('TODAS');
+      initializedCareerRef.current = true;
+    }
+  }, [careerOptions, subjects, defaultCareer]);
+
+  const activeCareerMeta = useMemo(
+    () => careers.find((c) => c.name === selectedCareer) ?? null,
+    [careers, selectedCareer],
+  );
+
+  const careerSubjects = useMemo(() => {
+    const base =
+      !selectedCareer || selectedCareer === 'TODAS'
+        ? subjects
+        : subjects.filter((s) => s.career === selectedCareer);
+    return [...base].sort(
+      (a, b) => a.year - b.year || a.code.localeCompare(b.code),
+    );
+  }, [subjects, selectedCareer]);
+
+  useEffect(() => {
+    if (
+      careerSubjects.length > 0 &&
+      !careerSubjects.some((s) => s.code === selectedCode)
+    ) {
+      setSelectedCode(careerSubjects[0].code);
+      setYearFilter('todos');
+    }
+  }, [careerSubjects, selectedCode]);
 
   const years = useMemo(
-    () => Array.from(new Set(subjects.map((s) => s.year))).sort((a, b) => a - b),
-    [subjects],
+    () =>
+      Array.from(new Set(careerSubjects.map((s) => s.year))).sort(
+        (a, b) => a - b,
+      ),
+    [careerSubjects],
   );
 
   const subjectMap = useMemo(
@@ -46,17 +111,18 @@ export function CurriculumPlanView({
     [subjects],
   );
 
-  const selectedSubject = subjectMap.get(selectedCode) ?? subjects[0];
+  const selectedSubject =
+    careerSubjects.find((s) => s.code === selectedCode) ?? careerSubjects[0];
 
   const unlocksSubjects = useMemo(() => {
     if (!selectedSubject) return [];
-    return subjects.filter(
+    return careerSubjects.filter(
       (s) =>
         s.reqRegularToEnroll.includes(selectedSubject.code) ||
         s.reqApprovedToEnroll.includes(selectedSubject.code) ||
         s.reqApprovedToPassFinal.includes(selectedSubject.code),
     );
-  }, [subjects, selectedSubject]);
+  }, [careerSubjects, selectedSubject]);
 
   const relatedCodes = useMemo(() => {
     const set = new Set<string>();
@@ -68,25 +134,28 @@ export function CurriculumPlanView({
     return set;
   }, [selectedSubject, unlocksSubjects]);
 
-  if (!selectedSubject) {
-    return (
-      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600">
-        No hay materias cargadas en la tabla <code className="font-mono">materias</code>.
-      </div>
-    );
-  }
+  const handleSelectSubject = (code: string) => {
+    const target = subjectMap.get(code);
+    if (target?.career && selectedCareer !== 'TODAS' && target.career !== selectedCareer) {
+      setSelectedCareer(target.career);
+    }
+    setSelectedCode(code);
+    if (target && yearFilter !== 'todos' && String(target.year) !== yearFilter) {
+      setYearFilter('todos');
+    }
+  };
 
-  const selectedState = getSubjectState(
-    selectedSubject.code,
-    records,
-    courseEnrollments,
-  );
-  const selectedEligibility = checkCursadaEligibility(
-    selectedSubject,
-    subjects,
-    records,
-    courseEnrollments,
-  );
+  const selectedState = selectedSubject
+    ? getSubjectState(selectedSubject.code, records, courseEnrollments)
+    : 'pendiente';
+  const selectedEligibility = selectedSubject
+    ? checkCursadaEligibility(
+        selectedSubject,
+        subjects,
+        records,
+        courseEnrollments,
+      )
+    : { eligible: true, missing: [] };
 
   const displayedYears =
     yearFilter === 'todos'
@@ -99,44 +168,91 @@ export function CurriculumPlanView({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-slate-500">
-              Plan de Estudios Vigente · Mapa de Correlativas
+              {activeCareerMeta
+                ? `${activeCareerMeta.faculty} · ${activeCareerMeta.planCode} · ${activeCareerMeta.campus}`
+                : 'Plan de Estudios Vigente · Mapa de Correlativas'}
             </p>
             <h1 className="font-display text-xl font-bold text-slate-900 mt-0.5">
               Plan de Estudios y Mapa de Correlatividades
             </h1>
           </div>
 
-          <div className="overflow-x-auto">
-            <IonSegment
-              value={yearFilter}
-              onIonChange={(e) =>
-                setYearFilter(String(e.detail.value ?? 'todos'))
-              }
-              className="bg-slate-100 rounded-lg p-0.5 w-auto"
-            >
-              <IonSegmentButton value="todos" className="min-h-[36px]">
-                <IonLabel className="text-xs normal-case px-2">Todos</IonLabel>
-              </IonSegmentButton>
-              {years.map((yr) => (
-                <IonSegmentButton
-                  key={yr}
-                  value={String(yr)}
-                  className="min-h-[36px]"
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            {careerOptions.length > 0 && (
+              <select
+                value={selectedCareer || 'TODAS'}
+                onChange={(e) => {
+                  setSelectedCareer(e.target.value);
+                  setYearFilter('todos');
+                }}
+                aria-label="Seleccionar carrera"
+                className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-sky-600"
+              >
+                {careerOptions.map((name) => {
+                  const count = subjects.filter((s) => s.career === name).length;
+                  return (
+                    <option key={name} value={name}>
+                      {name} ({count})
+                    </option>
+                  );
+                })}
+                <option value="TODAS">
+                  Todas las carreras ({subjects.length})
+                </option>
+              </select>
+            )}
+
+            {years.length > 0 && (
+              <div className="overflow-x-auto">
+                <IonSegment
+                  value={yearFilter}
+                  onIonChange={(e) =>
+                    setYearFilter(String(e.detail.value ?? 'todos'))
+                  }
+                  className="bg-slate-100 rounded-lg p-0.5 w-auto"
                 >
-                  <IonLabel className="text-xs normal-case px-2">
-                    {yr}° Año
-                  </IonLabel>
-                </IonSegmentButton>
-              ))}
-            </IonSegment>
+                  <IonSegmentButton value="todos" className="min-h-[36px]">
+                    <IonLabel className="text-xs normal-case px-2">Todos</IonLabel>
+                  </IonSegmentButton>
+                  {years.map((yr) => (
+                    <IonSegmentButton
+                      key={yr}
+                      value={String(yr)}
+                      className="min-h-[36px]"
+                    >
+                      <IonLabel className="text-xs normal-case px-2">
+                        {yr}° Año
+                      </IonLabel>
+                    </IonSegmentButton>
+                  ))}
+                </IonSegment>
+              </div>
+            )}
           </div>
         </div>
       </section>
 
+      {!selectedSubject ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-600 space-y-2">
+          <p className="font-medium text-slate-800">
+            No hay asignaturas cargadas para{' '}
+            <span className="font-semibold">
+              {selectedCareer && selectedCareer !== 'TODAS'
+                ? selectedCareer
+                : 'el plan seleccionado'}
+            </span>
+            .
+          </p>
+          <p className="text-xs text-slate-500">
+            Desde Administración → Carreras y Planes podés sincronizar los
+            planes oficiales CGE (PET, TSG, TSTA y TSMI) con sus correlatividades.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-8 space-y-6">
           {displayedYears.map((yr) => {
-            const yearSubjects = subjects.filter((s) => s.year === yr);
+            const yearSubjects = careerSubjects.filter((s) => s.year === yr);
             return (
               <section
                 key={yr}
@@ -161,12 +277,16 @@ export function CurriculumPlanView({
                     const grade = getSubjectLatestGrade(sub.code, records);
                     const isSelected = selectedSubject.code === sub.code;
                     const isRelated = relatedCodes.has(sub.code);
+                    const hasCorrelatives =
+                      sub.reqRegularToEnroll.length > 0 ||
+                      sub.reqApprovedToEnroll.length > 0 ||
+                      sub.reqApprovedToPassFinal.length > 0;
 
                     return (
                       <button
                         key={sub.code}
                         type="button"
-                        onClick={() => setSelectedCode(sub.code)}
+                        onClick={() => handleSelectSubject(sub.code)}
                         className={`text-left p-4 transition-colors cursor-pointer min-h-[76px] ${
                           isSelected
                             ? 'bg-sky-50 ring-1 ring-inset ring-sky-600'
@@ -193,6 +313,7 @@ export function CurriculumPlanView({
                         </p>
                         <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
                           {sub.term} · {sub.weeklyHours} hs · {sub.credits} cr.
+                          {hasCorrelatives ? ' · Con correlativas' : ''}
                         </p>
                       </button>
                     );
@@ -217,6 +338,11 @@ export function CurriculumPlanView({
             <h2 className="font-display text-lg font-bold text-slate-900 mt-1">
               {selectedSubject.name}
             </h2>
+            {selectedSubject.career && (
+              <p className="text-xs font-medium text-slate-600 mt-0.5">
+                {selectedSubject.career}
+              </p>
+            )}
             <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
               {selectedSubject.term} · {selectedSubject.weeklyHours} hs/semana ·{' '}
               {selectedSubject.credits} créditos académicos
@@ -249,7 +375,7 @@ export function CurriculumPlanView({
                       <button
                         key={`reg-${reqCode}`}
                         type="button"
-                        onClick={() => setSelectedCode(reqCode)}
+                        onClick={() => handleSelectSubject(reqCode)}
                         className="w-full text-left flex items-center justify-between gap-2 py-2 px-2.5 rounded-lg hover:bg-slate-50 border border-slate-200 cursor-pointer"
                       >
                         <div className="min-w-0">
@@ -283,7 +409,7 @@ export function CurriculumPlanView({
                       <button
                         key={`app-${reqCode}`}
                         type="button"
-                        onClick={() => setSelectedCode(reqCode)}
+                        onClick={() => handleSelectSubject(reqCode)}
                         className="w-full text-left flex items-center justify-between gap-2 py-2 px-2.5 rounded-lg hover:bg-slate-50 border border-slate-200 cursor-pointer"
                       >
                         <div className="min-w-0">
@@ -345,7 +471,7 @@ export function CurriculumPlanView({
                       <button
                         key={`fin-${reqCode}`}
                         type="button"
-                        onClick={() => setSelectedCode(reqCode)}
+                        onClick={() => handleSelectSubject(reqCode)}
                         className="w-full text-left flex items-center justify-between gap-2 py-2 px-2.5 rounded-lg hover:bg-slate-50 border border-slate-200 cursor-pointer"
                       >
                         <span className="text-xs font-medium text-slate-800 truncate">
@@ -379,7 +505,7 @@ export function CurriculumPlanView({
                     <button
                       key={dep.code}
                       type="button"
-                      onClick={() => setSelectedCode(dep.code)}
+                      onClick={() => handleSelectSubject(dep.code)}
                       className="w-full text-left flex items-center justify-between gap-2 py-2 px-2.5 rounded-lg hover:bg-slate-50 border border-slate-200 cursor-pointer"
                     >
                       <span className="text-xs font-medium text-slate-800 truncate">
@@ -401,6 +527,7 @@ export function CurriculumPlanView({
           </div>
         </aside>
       </div>
+      )}
     </div>
   );
 }

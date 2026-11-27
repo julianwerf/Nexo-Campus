@@ -1,10 +1,21 @@
 import { IonButton, IonIcon } from '@ionic/react';
 import {
   arrowForwardOutline,
+  barChartOutline,
   calendarOutline,
   documentTextOutline,
   schoolOutline,
 } from 'ionicons/icons';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import {
   AcademicRecordEntry,
   Commission,
@@ -50,6 +61,20 @@ export function DashboardHome({
   const recentRecords = [...records]
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 5);
+
+  const pendingCount = Math.max(0, stats.totalSubjects - stats.approvedCount);
+  const progressChartData = [
+    {
+      name: 'Aprobadas',
+      cantidad: stats.approvedCount,
+      fill: '#059669',
+    },
+    {
+      name: 'Pendientes',
+      cantidad: pendingCount,
+      fill: '#94a3b8',
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -313,6 +338,108 @@ export function DashboardHome({
         </div>
 
         <div className="xl:col-span-5 space-y-6">
+          <section className="bg-white border border-slate-200 rounded-xl">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <IonIcon
+                  icon={barChartOutline}
+                  className="text-sky-800 text-base"
+                  aria-hidden="true"
+                />
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Progreso Académico
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Materias aprobadas vs. pendientes del plan
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono tabular-nums text-xs font-semibold text-sky-800">
+                {stats.approvedCount}/{stats.totalSubjects}
+              </span>
+            </div>
+
+            <div className="p-5">
+              {stats.totalSubjects === 0 ? (
+                <p className="py-10 text-center text-sm text-slate-500">
+                  Sin asignaturas registradas en el plan de estudios.
+                </p>
+              ) : (
+                <>
+                  <div className="h-[220px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={progressChartData}
+                        margin={{ top: 12, right: 16, left: -12, bottom: 4 }}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          vertical={false}
+                          stroke="#e2e8f0"
+                        />
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fontSize: 12, fill: '#475569' }}
+                          axisLine={{ stroke: '#cbd5e1' }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 12, fill: '#64748b' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip
+                          cursor={{ fill: '#f8fafc' }}
+                          contentStyle={{
+                            borderRadius: '8px',
+                            border: '1px solid #e2e8f0',
+                            fontSize: '12px',
+                          }}
+                          formatter={(value) => [
+                            `${value} materias`,
+                            'Cantidad',
+                          ]}
+                        />
+                        <Bar
+                          dataKey="cantidad"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={64}
+                        >
+                          {progressChartData.map((entry) => (
+                            <Cell key={entry.name} fill={entry.fill} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-600" />
+                      <span>
+                        Aprobadas:{' '}
+                        <strong className="font-mono tabular-nums text-slate-900">
+                          {stats.approvedCount}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block w-2.5 h-2.5 rounded-sm bg-slate-400" />
+                      <span>
+                        Pendientes:{' '}
+                        <strong className="font-mono tabular-nums text-slate-900">
+                          {pendingCount}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+
           <section className="bg-white border border-slate-200 rounded-xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
