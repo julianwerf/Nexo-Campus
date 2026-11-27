@@ -65,6 +65,7 @@ import {
   fetchSubjectsWithCorrelatives,
   fetchUserCertificates,
   fetchUsuarioById,
+  generateBaseOfferInDb,
   importOfficialCgePlansInDb,
   reopenActaInDb,
   updateCareerInDb,
@@ -176,6 +177,21 @@ function DashboardHomeRoute({
   );
 }
 
+function AdminOfferRedirectButton({
+  onSwitchToGestion,
+  children,
+}: {
+  onSwitchToGestion: () => void;
+  children: (goToOffer: () => void) => ReactNode;
+}) {
+  const navigate = useNavigate();
+  const goToOffer = () => {
+    onSwitchToGestion();
+    navigate('/gestion/oferta');
+  };
+  return <>{children(goToOffer)}</>;
+}
+
 export default function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
@@ -198,6 +214,7 @@ export default function App() {
   const [actas, setActas] = useState<AcademicActa[]>([]);
   const [campusUsers, setCampusUsers] = useState<CampusStudentSummary[]>([]);
   const [usersAdminError, setUsersAdminError] = useState<string | null>(null);
+  const [enrollmentError, setEnrollmentError] = useState<string | null>(null);
 
   const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
   const [credentialOpen, setCredentialOpen] = useState(false);
@@ -365,6 +382,7 @@ export default function App() {
     commission: Commission,
   ) => {
     if (!profile) return;
+    setEnrollmentError(null);
     setBusyActionId(commission.id);
     try {
       const res = await enrollInOferta({
@@ -407,9 +425,10 @@ export default function App() {
         actionType: 'Alta',
       });
     } catch (err) {
-      setToastMsg(
-        err instanceof Error ? err.message : 'Error al inscribirse a cursada.',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Error al inscribirse a cursada.';
+      setEnrollmentError(msg);
+      setToastMsg(msg);
     } finally {
       setBusyActionId(null);
     }
@@ -420,6 +439,7 @@ export default function App() {
     subject: Subject,
     commission: Commission,
   ) => {
+    setEnrollmentError(null);
     setBusyActionId(commission.id);
     try {
       await dropInscripcion({
@@ -452,9 +472,10 @@ export default function App() {
         actionType: 'Baja',
       });
     } catch (err) {
-      setToastMsg(
-        err instanceof Error ? err.message : 'Error al dar de baja cursada.',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Error al dar de baja cursada.';
+      setEnrollmentError(msg);
+      setToastMsg(msg);
     } finally {
       setBusyActionId(null);
     }
@@ -466,6 +487,7 @@ export default function App() {
     condition: 'Regular' | 'Libre',
   ) => {
     if (!profile) return;
+    setEnrollmentError(null);
     setBusyActionId(examTable.id);
     try {
       const res = await enrollInOferta({
@@ -509,9 +531,10 @@ export default function App() {
         actionType: 'Alta',
       });
     } catch (err) {
-      setToastMsg(
-        err instanceof Error ? err.message : 'Error al inscribirse a examen.',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Error al inscribirse a examen.';
+      setEnrollmentError(msg);
+      setToastMsg(msg);
     } finally {
       setBusyActionId(null);
     }
@@ -522,6 +545,7 @@ export default function App() {
     subject: Subject,
     examTable: ExamTable,
   ) => {
+    setEnrollmentError(null);
     setBusyActionId(examTable.id);
     try {
       await dropInscripcion({
@@ -552,9 +576,10 @@ export default function App() {
         actionType: 'Baja',
       });
     } catch (err) {
-      setToastMsg(
-        err instanceof Error ? err.message : 'Error al anular examen.',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Error al anular examen.';
+      setEnrollmentError(msg);
+      setToastMsg(msg);
     } finally {
       setBusyActionId(null);
     }
@@ -799,12 +824,19 @@ export default function App() {
   const handleImportCgePlans = async () => {
     try {
       const summary = await importOfficialCgePlansInDb();
-      const [loadedCareers, loadedSubjects] = await Promise.all([
+      const [loadedCareers, loadedSubjects, offer] = await Promise.all([
         fetchCareers(),
         fetchSubjectsWithCorrelatives(),
+        fetchAcademicOffer(),
       ]);
       setCareers(loadedCareers);
       setSubjects(loadedSubjects);
+      setCommissions(offer.commissions);
+      setExamTables(offer.examTables);
+      if (profile) {
+        const refreshedActas = await fetchManagementActas(profile);
+        setActas(refreshedActas);
+      }
       setToastMsg(
         `Planes CGE sincronizados: ${summary.careersCount} carreras, ${summary.subjectsCount} materias y ${summary.correlativesCount} correlatividades.`,
       );
@@ -813,6 +845,32 @@ export default function App() {
         err instanceof Error
           ? err.message
           : 'Error al cargar los planes oficiales CGE.',
+      );
+    }
+  };
+
+  const handleGenerateBaseOffer = async (careerFilter?: string) => {
+    try {
+      const res = await generateBaseOfferInDb(subjects, careerFilter);
+      const offer = await fetchAcademicOffer();
+      setCommissions(offer.commissions);
+      setExamTables(offer.examTables);
+      if (profile) {
+        const refreshedActas = await fetchManagementActas(profile);
+        setActas(refreshedActas);
+      }
+      if (res.commissionsCreated === 0 && res.examTablesCreated === 0) {
+        setToastMsg('Todas las asignaturas ya tenían comisiones y mesas publicadas.');
+      } else {
+        setToastMsg(
+          `Oferta publicada: ${res.commissionsCreated} comisiones y ${res.examTablesCreated} mesas de examen creadas.`,
+        );
+      }
+    } catch (err) {
+      setToastMsg(
+        err instanceof Error
+          ? err.message
+          : 'Error al publicar la oferta académica base.',
       );
     }
   };
@@ -901,13 +959,18 @@ export default function App() {
     tipo: 'cursada' | 'examen_final';
   }) => {
     try {
+      const currentEnrolledCount =
+        params.tipo === 'cursada'
+          ? commissions.find((c) => c.id === params.ofertaId)?.enrolledCount ?? 0
+          : examTables.find((t) => t.id === params.ofertaId)?.enrolledCount ?? 0;
+
       await enrollInOferta({
         usuarioId: params.student.id,
         ofertaId: params.ofertaId,
         subjectCode: params.subjectCode,
         tipo: params.tipo,
         condicion: params.tipo === 'cursada' ? 'Cursando' : 'Regular',
-        currentEnrolledCount: 0,
+        currentEnrolledCount,
       });
       if (profile) {
         const [offer, refreshedActas] = await Promise.all([
@@ -963,11 +1026,29 @@ export default function App() {
     );
   }
 
+  const normalizedProfileCareer = profile.career.trim().toLowerCase();
   const matchedCareerSubjects = subjects.filter(
-    (s) => s.career === profile.career,
+    (s) => (s.career ?? '').trim().toLowerCase() === normalizedProfileCareer,
   );
+  const careerByPlan = careers.find(
+    (c) =>
+      profile.planCode &&
+      c.planCode.trim().toLowerCase() === profile.planCode.trim().toLowerCase(),
+  );
+  const matchedByPlanSubjects =
+    matchedCareerSubjects.length === 0 && careerByPlan
+      ? subjects.filter(
+          (s) =>
+            (s.career ?? '').trim().toLowerCase() ===
+            careerByPlan.name.trim().toLowerCase(),
+        )
+      : [];
   const careerScopedSubjects =
-    matchedCareerSubjects.length > 0 ? matchedCareerSubjects : subjects;
+    matchedCareerSubjects.length > 0
+      ? matchedCareerSubjects
+      : matchedByPlanSubjects.length > 0
+      ? matchedByPlanSubjects
+      : subjects;
   const studentOfferSubjects =
     profile.rol === 'alumno' ? careerScopedSubjects : subjects;
 
@@ -1033,15 +1114,27 @@ export default function App() {
                 path="/cursadas"
                 element={
                   <PageShell {...shellProps}>
-                    <CursadaEnrollmentView
-                      subjects={studentOfferSubjects}
-                      commissions={commissions}
-                      records={records}
-                      courseEnrollments={courseEnrollments}
-                      busyActionId={busyActionId}
-                      onEnroll={handleEnrollCommission}
-                      onDrop={handleDropCommission}
-                    />
+                    <AdminOfferRedirectButton
+                      onSwitchToGestion={() => {
+                        if (profile.rol === 'admin') setViewMode('gestion');
+                      }}
+                    >
+                      {(goToOffer) => (
+                        <CursadaEnrollmentView
+                          subjects={studentOfferSubjects}
+                          commissions={commissions}
+                          records={records}
+                          courseEnrollments={courseEnrollments}
+                          studentCareer={profile.career}
+                          enrollmentError={enrollmentError}
+                          isAdminView={profile.rol === 'admin'}
+                          onGoToOfferManagement={goToOffer}
+                          busyActionId={busyActionId}
+                          onEnroll={handleEnrollCommission}
+                          onDrop={handleDropCommission}
+                        />
+                      )}
+                    </AdminOfferRedirectButton>
                   </PageShell>
                 }
               />
@@ -1049,16 +1142,28 @@ export default function App() {
                 path="/examenes"
                 element={
                   <PageShell {...shellProps}>
-                    <FinalExamsView
-                      subjects={studentOfferSubjects}
-                      examTables={examTables}
-                      records={records}
-                      courseEnrollments={courseEnrollments}
-                      examEnrollments={examEnrollments}
-                      busyActionId={busyActionId}
-                      onEnrollExam={handleEnrollExam}
-                      onDropExam={handleDropExam}
-                    />
+                    <AdminOfferRedirectButton
+                      onSwitchToGestion={() => {
+                        if (profile.rol === 'admin') setViewMode('gestion');
+                      }}
+                    >
+                      {(goToOffer) => (
+                        <FinalExamsView
+                          subjects={studentOfferSubjects}
+                          examTables={examTables}
+                          records={records}
+                          courseEnrollments={courseEnrollments}
+                          examEnrollments={examEnrollments}
+                          studentCareer={profile.career}
+                          enrollmentError={enrollmentError}
+                          isAdminView={profile.rol === 'admin'}
+                          onGoToOfferManagement={goToOffer}
+                          busyActionId={busyActionId}
+                          onEnrollExam={handleEnrollExam}
+                          onDropExam={handleDropExam}
+                        />
+                      )}
+                    </AdminOfferRedirectButton>
                   </PageShell>
                 }
               />
@@ -1135,6 +1240,7 @@ export default function App() {
                           onCreateExamTable={handleCreateExamTable}
                           onDeleteCommission={handleDeleteCommission}
                           onDeleteExamTable={handleDeleteExamTable}
+                          onGenerateBaseOffer={handleGenerateBaseOffer}
                         />
                       </PageShell>
                     }

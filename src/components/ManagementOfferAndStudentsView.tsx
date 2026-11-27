@@ -47,6 +47,7 @@ interface ManagementOfferViewProps {
   ) => Promise<void>;
   onDeleteCommission?: (commissionId: string) => Promise<void>;
   onDeleteExamTable?: (examTableId: string) => Promise<void>;
+  onGenerateBaseOffer?: (careerFilter?: string) => Promise<void>;
 }
 
 export function ManagementOfferView({
@@ -59,6 +60,7 @@ export function ManagementOfferView({
   onCreateExamTable,
   onDeleteCommission,
   onDeleteExamTable,
+  onGenerateBaseOffer,
 }: ManagementOfferViewProps) {
   const [activeTab, setActiveTab] = useState<'comisiones' | 'mesas'>(
     'comisiones',
@@ -115,6 +117,7 @@ export function ManagementOfferView({
   );
   const [examRoom, setExamRoom] = useState('Pabellón Central · Aula 102');
   const [saving, setSaving] = useState(false);
+  const [generatingOffer, setGeneratingOffer] = useState(false);
 
   useEffect(() => {
     if (
@@ -200,7 +203,30 @@ export function ManagementOfferView({
             </h1>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
+            {isAdmin && onGenerateBaseOffer && (
+              <IonButton
+                type="button"
+                size="small"
+                fill="outline"
+                disabled={generatingOffer || subjects.length === 0}
+                onClick={async () => {
+                  setGeneratingOffer(true);
+                  try {
+                    await onGenerateBaseOffer(selectedCareer);
+                  } finally {
+                    setGeneratingOffer(false);
+                  }
+                }}
+                className="normal-case text-xs font-semibold"
+              >
+                <IonIcon slot="start" icon={addOutline} aria-hidden="true" />
+                {generatingOffer
+                  ? 'Publicando oferta...'
+                  : 'Publicar Oferta Base (Cursadas y Mesas)'}
+              </IonButton>
+            )}
+
             {careers.length > 0 && (
               <select
                 value={selectedCareer}

@@ -652,6 +652,86 @@ function createInitialState(): MockStoreState {
   };
 }
 
+function buildMissingBaseOffer(
+  subjects: Subject[],
+  commissions: Commission[],
+  examTables: ExamTable[],
+  careerFilter?: string,
+): {
+  commissions: Commission[];
+  examTables: ExamTable[];
+  addedCommissions: number;
+  addedExamTables: number;
+} {
+  const existingCommissionSubjects = new Set(commissions.map((c) => c.subjectCode));
+  const existingExamSubjects = new Set(examTables.map((t) => t.subjectCode));
+  const nextCommissions = [...commissions];
+  const nextExamTables = [...examTables];
+  let addedCommissions = 0;
+  let addedExamTables = 0;
+
+  subjects.forEach((sub, idx) => {
+    if (careerFilter && careerFilter !== 'TODAS' && sub.career !== careerFilter) {
+      return;
+    }
+
+    if (!existingCommissionSubjects.has(sub.code)) {
+      const shift: Commission['shift'] =
+        sub.year === 1 ? 'Mañana' : sub.year === 2 ? 'Tarde' : 'Noche';
+      const schedule =
+        shift === 'Mañana'
+          ? 'Lun y Mié 08:30–11:30'
+          : shift === 'Tarde'
+          ? 'Mar y Jue 14:00–17:00'
+          : 'Vie 18:30–21:30';
+      nextCommissions.push({
+        id: `com-${sub.code.toLowerCase()}`,
+        subjectCode: sub.code,
+        career: sub.career ?? 'Ingeniería en Sistemas de Información',
+        code: `COM-${sub.code}`,
+        shift,
+        schedule,
+        professorId: 'demo-docente-1',
+        professor: 'Cuerpo Docente Titular',
+        buildingRoom: `Sede Central · Aula ${100 + sub.year}`,
+        maxCapacity: 40,
+        enrolledCount: 0,
+        period: 'Ciclo Lectivo 2026',
+      });
+      existingCommissionSubjects.add(sub.code);
+      addedCommissions += 1;
+    }
+
+    if (!existingExamSubjects.has(sub.code)) {
+      const day = String(10 + (idx % 12)).padStart(2, '0');
+      nextExamTables.push({
+        id: `exa-${sub.code.toLowerCase()}`,
+        subjectCode: sub.code,
+        career: sub.career ?? 'Ingeniería en Sistemas de Información',
+        turnName: 'Turno Noviembre / Diciembre 2026',
+        callLabel: '1° Llamado',
+        date: `2026-12-${day}`,
+        time: sub.year <= 2 ? '14:00 hs' : '18:00 hs',
+        professorId: 'demo-docente-1',
+        tribunal: 'Tribunal Evaluador Titular',
+        room: `Sede Central · Aula ${200 + sub.year}`,
+        allowedConditions: ['Regular', 'Libre'],
+        maxCapacity: 45,
+        enrolledCount: 0,
+      });
+      existingExamSubjects.add(sub.code);
+      addedExamTables += 1;
+    }
+  });
+
+  return {
+    commissions: nextCommissions,
+    examTables: nextExamTables,
+    addedCommissions,
+    addedExamTables,
+  };
+}
+
 let memoryStore: MockStoreState | null = null;
 
 function mergeCgePlansIntoState(state: MockStoreState): {
@@ -694,12 +774,23 @@ function mergeCgePlansIntoState(state: MockStoreState): {
   }
   nextSubjects = Array.from(byCode.values());
 
+  const offerSync = buildMissingBaseOffer(
+    nextSubjects,
+    state.commissions ?? [],
+    state.examTables ?? [],
+  );
+  if (offerSync.addedCommissions > 0 || offerSync.addedExamTables > 0) {
+    changed = true;
+  }
+
   if (!changed) return { state, changed: false };
   return {
     state: {
       ...state,
       careers: nextCareers,
       subjects: nextSubjects,
+      commissions: offerSync.commissions,
+      examTables: offerSync.examTables,
     },
     changed: true,
   };
@@ -721,7 +812,17 @@ function getStore(): MockStoreState {
   } catch {
     // Ignore storage read errors
   }
-  memoryStore = createInitialState();
+  const base = createInitialState();
+  const offerSync = buildMissingBaseOffer(
+    base.subjects,
+    base.commissions,
+    base.examTables,
+  );
+  memoryStore = {
+    ...base,
+    commissions: offerSync.commissions,
+    examTables: offerSync.examTables,
+  };
   saveStore(memoryStore);
   return memoryStore;
 }
@@ -963,6 +1064,26 @@ export function mockImportOfficialCgePlans(): {
     careersCount: CGE_CAREER_SPECS.length,
     subjectsCount: CGE_SUBJECTS.length,
     correlativesCount,
+  };
+}
+
+export function mockGenerateBaseOffer(careerFilter?: string): {
+  commissionsCreated: number;
+  examTablesCreated: number;
+} {
+  const store = getStore();
+  const sync = buildMissingBaseOffer(
+    store.subjects,
+    store.commissions,
+    store.examTables,
+    careerFilter,
+  );
+  store.commissions = sync.commissions;
+  store.examTables = sync.examTables;
+  saveStore(store);
+  return {
+    commissionsCreated: sync.addedCommissions,
+    examTablesCreated: sync.addedExamTables,
   };
 }
 

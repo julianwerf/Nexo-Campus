@@ -28,6 +28,10 @@ interface FinalExamsViewProps {
   records: AcademicRecordEntry[];
   courseEnrollments: CourseEnrollment[];
   examEnrollments: ExamEnrollment[];
+  studentCareer?: string;
+  enrollmentError?: string | null;
+  isAdminView?: boolean;
+  onGoToOfferManagement?: () => void;
   busyActionId?: string | null;
   onEnrollExam: (
     subject: Subject,
@@ -49,6 +53,10 @@ export function FinalExamsView({
   records,
   courseEnrollments,
   examEnrollments,
+  studentCareer,
+  enrollmentError,
+  isAdminView,
+  onGoToOfferManagement,
   busyActionId,
   onEnrollExam,
   onDropExam,
@@ -96,6 +104,12 @@ export function FinalExamsView({
         const activeEnrollment = examEnrollments.find(
           (e) => e.examTableId === table.id && e.status === 'Inscripto',
         );
+        const otherSubjectEnrollment = examEnrollments.find(
+          (e) =>
+            e.subjectCode === subject.code &&
+            e.examTableId !== table.id &&
+            e.status === 'Inscripto',
+        );
 
         return {
           table,
@@ -104,6 +118,7 @@ export function FinalExamsView({
           chosenCondition,
           eligibility,
           activeEnrollment,
+          otherSubjectEnrollment,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -137,6 +152,7 @@ export function FinalExamsView({
           <div>
             <p className="text-xs font-medium text-slate-500">
               Mesas de Examen Final · Turnos Vigentes
+              {studentCareer ? ` · ${studentCareer}` : ''}
             </p>
             <h1 className="font-display text-xl font-bold text-slate-900 mt-0.5">
               Inscripción a Mesas de Exámenes Finales
@@ -187,12 +203,40 @@ export function FinalExamsView({
             />
           </div>
         </div>
+
+        {enrollmentError && (
+          <div
+            role="alert"
+            className="mt-4 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900"
+          >
+            {enrollmentError}
+          </div>
+        )}
       </section>
 
       <section className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
         {filteredTables.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-600">
-            No se encontraron mesas de examen para el criterio seleccionado.
+          <div className="p-10 text-center text-sm text-slate-600 space-y-3">
+            {enrichedTables.length === 0 ? (
+              <>
+                <p>
+                  No hay mesas de examen final publicadas todavía
+                  {studentCareer ? ` para ${studentCareer}` : ''}.
+                </p>
+                {isAdminView && onGoToOfferManagement && (
+                  <IonButton
+                    type="button"
+                    size="small"
+                    onClick={onGoToOfferManagement}
+                    className="normal-case text-xs font-semibold"
+                  >
+                    Publicar Mesas de Examen en Gestión
+                  </IonButton>
+                )}
+              </>
+            ) : (
+              <p>No se encontraron mesas de examen para el criterio seleccionado.</p>
+            )}
           </div>
         ) : (
           filteredTables.map(
@@ -203,6 +247,7 @@ export function FinalExamsView({
               chosenCondition,
               eligibility,
               activeEnrollment,
+              otherSubjectEnrollment,
             }) => {
               const seatsLeft = table.maxCapacity - table.enrolledCount;
               const isBusy = busyActionId === table.id;
@@ -318,7 +363,12 @@ export function FinalExamsView({
                       <IonButton
                         type="button"
                         size="small"
-                        disabled={!eligibility.eligible || seatsLeft <= 0 || isBusy}
+                        disabled={
+                          !eligibility.eligible ||
+                          seatsLeft <= 0 ||
+                          Boolean(otherSubjectEnrollment) ||
+                          isBusy
+                        }
                         onClick={() =>
                           onEnrollExam(subject, table, chosenCondition)
                         }
@@ -326,6 +376,8 @@ export function FinalExamsView({
                       >
                         {isBusy
                           ? 'Inscribiendo...'
+                          : otherSubjectEnrollment
+                          ? 'Ya inscripto en otra mesa'
                           : seatsLeft <= 0
                           ? 'Mesa completa'
                           : 'Inscribirse a Mesa'}

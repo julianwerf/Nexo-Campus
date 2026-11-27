@@ -379,5 +379,72 @@ where materia_codigo like 'PET-%'
 insert into public.correlativas (materia_codigo, correlativa_codigo, tipo_requisito)
 values
   ${corrTuples.join(',\n  ')}
-on conflict (materia_codigo, correlativa_codigo, tipo_requisito) do nothing;`;
+on conflict (materia_codigo, correlativa_codigo, tipo_requisito) do nothing;
+
+-- Oferta académica base (1 comisión de cursada y 1 mesa de examen por asignatura si aún no existen)
+insert into public.oferta_academica (
+  tipo,
+  materia_codigo,
+  carrera,
+  codigo_comision_o_llamado,
+  turno,
+  horario_o_hora,
+  docente_o_tribunal,
+  aula,
+  cupo_maximo,
+  cupo_ocupado,
+  periodo,
+  condiciones_permitidas
+)
+select
+  'cursada',
+  m.codigo,
+  m.carrera,
+  'COM-' || m.codigo,
+  case when m.anio = 1 then 'Mañana' when m.anio = 2 then 'Tarde' else 'Noche' end,
+  case when m.anio = 1 then 'Lun y Mié 08:30–11:30' when m.anio = 2 then 'Mar y Jue 14:00–17:00' else 'Vie 18:30–21:30' end,
+  'Cuerpo Docente Asignado',
+  'Sede Central · Aula ' || (100 + m.anio)::text,
+  40,
+  0,
+  'Ciclo Lectivo 2026',
+  array['Regular', 'Libre']
+from public.materias m
+where not exists (
+  select 1 from public.oferta_academica oa
+  where oa.materia_codigo = m.codigo and oa.tipo = 'cursada'
+);
+
+insert into public.oferta_academica (
+  tipo,
+  materia_codigo,
+  carrera,
+  codigo_comision_o_llamado,
+  horario_o_hora,
+  fecha_examen,
+  docente_o_tribunal,
+  aula,
+  cupo_maximo,
+  cupo_ocupado,
+  periodo,
+  condiciones_permitidas
+)
+select
+  'examen_final',
+  m.codigo,
+  m.carrera,
+  '1° Llamado',
+  '18:00 hs',
+  date '2026-12-15',
+  'Tribunal Evaluador Titular',
+  'Sede Central · Aula ' || (200 + m.anio)::text,
+  45,
+  0,
+  'Turno Noviembre / Diciembre 2026',
+  array['Regular', 'Libre']
+from public.materias m
+where not exists (
+  select 1 from public.oferta_academica oa
+  where oa.materia_codigo = m.codigo and oa.tipo = 'examen_final'
+);`;
 }

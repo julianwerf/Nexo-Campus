@@ -20,6 +20,10 @@ interface CursadaEnrollmentViewProps {
   commissions: Commission[];
   records: AcademicRecordEntry[];
   courseEnrollments: CourseEnrollment[];
+  studentCareer?: string;
+  enrollmentError?: string | null;
+  isAdminView?: boolean;
+  onGoToOfferManagement?: () => void;
   busyActionId?: string | null;
   onEnroll: (subject: Subject, commission: Commission) => void;
   onDrop: (
@@ -36,6 +40,10 @@ export function CursadaEnrollmentView({
   commissions,
   records,
   courseEnrollments,
+  studentCareer,
+  enrollmentError,
+  isAdminView,
+  onGoToOfferManagement,
   busyActionId,
   onEnroll,
   onDrop,
@@ -114,6 +122,7 @@ export function CursadaEnrollmentView({
           <div>
             <p className="text-xs font-medium text-slate-500">
               Oferta Académica Vigente · Control Automático de Correlatividades
+              {studentCareer ? ` · ${studentCareer}` : ''}
             </p>
             <h1 className="font-display text-xl font-bold text-slate-900 mt-0.5">
               Inscripción a Cursadas y Selección de Comisiones
@@ -167,6 +176,15 @@ export function CursadaEnrollmentView({
             />
           </div>
         </div>
+
+        {enrollmentError && (
+          <div
+            role="alert"
+            className="mt-4 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900"
+          >
+            {enrollmentError}
+          </div>
+        )}
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -178,8 +196,27 @@ export function CursadaEnrollmentView({
           </div>
 
           {filteredList.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-600">
-              No hay asignaturas disponibles para el filtro seleccionado.
+            <div className="p-8 text-center text-sm text-slate-600 space-y-3">
+              {offeredSubjects.length === 0 ? (
+                <>
+                  <p>
+                    No hay comisiones de cursada publicadas todavía
+                    {studentCareer ? ` para ${studentCareer}` : ''}.
+                  </p>
+                  {isAdminView && onGoToOfferManagement && (
+                    <IonButton
+                      type="button"
+                      size="small"
+                      onClick={onGoToOfferManagement}
+                      className="normal-case text-xs font-semibold"
+                    >
+                      Publicar Comisiones en Gestión
+                    </IonButton>
+                  )}
+                </>
+              ) : (
+                <p>No hay asignaturas disponibles para el filtro seleccionado.</p>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-200">
